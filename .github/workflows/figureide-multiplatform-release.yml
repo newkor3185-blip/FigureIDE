@@ -279,24 +279,18 @@ jobs:
               exit 1
             fi
 
-            expected_url="https://github.com/$GITHUB_REPOSITORY/releases/tag/$RELEASE_TAG"
-            actual_url="$(jq -r '.html_url' <<<"$existing")"
-            if [[ "$actual_url" != "$expected_url" ]]; then
-              # An untagged draft can report the requested tag_name while its
-              # assets still use an untagged-<id> URL. Delete only this draft,
-              # after the remote tag, source SHA, archives and checksums above
-              # have been revalidated, then recreate it with --verify-tag.
-              echo "Replacing malformed untagged draft $release_id ($actual_url) for $RELEASE_TAG." >&2
-              gh api "repos/$GITHUB_REPOSITORY/releases/$release_id" --method DELETE
-              release_id=""
-            else
-              # A correctly associated draft is updated in place, so reruns do
-              # not create another release.
-              gh release edit "$RELEASE_TAG" --verify-tag --title "FigureIDE v${RELEASE_VERSION}" --notes-file "$notes" --draft
-              gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
-              gh api "repos/$GITHUB_REPOSITORY/releases/$release_id" --method PATCH \
-                -F draft=true -F "prerelease=$prerelease" -F "target_commitish=$SOURCE_SHA"
+            # GitHub gives unpublished drafts an untagged-<id> page and asset
+            # URLs, and the tag lookup endpoint does not return drafts. The
+            # authoritative draft association is tag_name plus the verified
+            # remote tag SHA; never delete a valid draft because of its URL.
+            if [[ "$(jq -r '.tag_name' <<<"$existing")" != "$RELEASE_TAG" ]]; then
+              echo "Release ID $release_id is not associated with $RELEASE_TAG." >&2
+              exit 1
             fi
+            gh release edit "$RELEASE_TAG" --verify-tag --title "FigureIDE v${RELEASE_VERSION}" --notes-file "$notes" --draft
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+            gh api "repos/$GITHUB_REPOSITORY/releases/$release_id" --method PATCH \
+              -F draft=true -F "prerelease=$prerelease" -F "target_commitish=$SOURCE_SHA"
           fi
 
           if [[ -z "$release_id" ]]; then
@@ -304,16 +298,24 @@ jobs:
               --title "FigureIDE v${RELEASE_VERSION}" --notes-file "$notes" --draft --verify-tag "${prerelease_flag[@]}"
           fi
 
-          # Do not report success unless GitHub now resolves the release via
-          # the expected tag endpoint and every asset URL uses that tag.
-          release_json="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG")"
-          release_id="$(jq -r '.id' <<<"$release_json")"
-          expected_url="https://github.com/$GITHUB_REPOSITORY/releases/tag/$RELEASE_TAG"
+          # Drafts are only retrievable by ID until publication. Verify the tag
+          # association and artifacts by ID/list now; the tag API and final URL
+          # are checked after a maintainer publishes the draft manually.
+          release_list="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -s --arg tag "$RELEASE_TAG" '[.[][] | select(.tag_name == $tag)]')"
+          if [[ "$(jq 'length' <<<"$release_list")" != 1 ]]; then
+            echo "Expected exactly one release for $RELEASE_TAG after creation/update." >&2
+            exit 1
+          fi
+          release_id="$(jq -r '.[0].id' <<<"$release_list")"
+          release_json="$(gh api "repos/$GITHUB_REPOSITORY/releases/$release_id")"
+          draft_url="$(jq -r '.html_url' <<<"$release_json")"
+          draft_slug="${draft_url##*/}"
           if [[ "$(jq -r '.tag_name' <<<"$release_json")" != "$RELEASE_TAG" || \
-                "$(jq -r '.html_url' <<<"$release_json")" != "$expected_url" || \
+                "$(jq -r '.target_commitish' <<<"$release_json")" != "$SOURCE_SHA" || \
                 "$(jq -r '.draft' <<<"$release_json")" != true || \
-                "$(jq -r '.prerelease' <<<"$release_json")" != "$prerelease" ]]; then
-            echo "Release $release_id does not match the expected tag, URL, draft, or prerelease state." >&2
+                "$(jq -r '.prerelease' <<<"$release_json")" != "$prerelease" || \
+                "$draft_url" != "https://github.com/$GITHUB_REPOSITORY/releases/tag/untagged-"* ]]; then
+            echo "Release $release_id does not match the expected tag, source, draft, or prerelease state." >&2
             exit 1
           fi
 
@@ -329,13 +331,12 @@ jobs:
             if [[ -z "$expected_sha" || -z "$asset_json" || \
                   "$(jq -r '.state' <<<"$asset_json")" != uploaded || \
                   "$(jq -r '.digest' <<<"$asset_json")" != "sha256:$expected_sha" || \
-                  "$(jq -r '.browser_download_url' <<<"$asset_json")" != *"/download/$RELEASE_TAG/$asset_name" ]]; then
+                  "$(jq -r '.browser_download_url' <<<"$asset_json")" != *"/download/$draft_slug/$asset_name" ]]; then
               echo "Release asset $asset_name is missing, mismatched, or linked through an unexpected URL." >&2
               exit 1
             fi
           done
 
-          release_list="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -s --arg tag "$RELEASE_TAG" '[.[][] | select(.tag_name == $tag)]')"
           if [[ "$(jq 'length' <<<"$release_list")" != 1 || "$(jq -r '.[0].id' <<<"$release_list")" != "$release_id" ]]; then
             echo "Expected exactly one draft release for $RELEASE_TAG after creation/update." >&2
             exit 1
