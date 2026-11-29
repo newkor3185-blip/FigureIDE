@@ -329,11 +329,37 @@ mod tests {
         assert!(draft_job.contains("needs: [prepare, collect-and-validate]"), "Draft creation must wait for successful validation");
         assert!(draft_job.contains("gh release create"), "The coordinated workflow must create the optional draft release");
         assert!(
+            draft_job.contains("git fetch origin \"refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG\""),
+            "The exact remote tag must be fetched before release creation"
+        );
+        assert!(
+            draft_job.contains("remote_tag_sha=\"$(git rev-parse \"refs/tags/$RELEASE_TAG^{commit}\")\""),
+            "The remote tag must resolve to the validated source commit"
+        );
+        assert!(draft_job.contains("if [[ \"$remote_tag_sha\" != \"$SOURCE_SHA\" ]]"), "A tag pointing at another commit must abort draft creation");
+        assert!(draft_job.contains("--verify-tag"), "Release creation and edit must refuse missing remote tags");
+        assert!(draft_job.contains("releases/$release_id"), "Draft validation must read the release by its ID");
+        assert!(
+            draft_job.contains("Drafts are only retrievable by ID until publication"),
+            "Draft API and URL behavior must account for GitHub draft semantics"
+        );
+        assert!(!draft_job.contains("releases/tags/$RELEASE_TAG"), "The draft job must not require the unpublished release tag endpoint");
+        assert!(draft_job.contains("/releases/tag/untagged-"), "The draft page must use GitHub's unpublished draft URL form");
+        assert!(draft_job.contains("asset_json") && draft_job.contains("sha256:$expected_sha"), "Every uploaded asset digest must match SHA256SUMS");
+        assert!(
+            draft_job.contains("release_count > 1") && draft_job.contains("Expected exactly one release for $RELEASE_TAG"),
+            "Repeated runs must update one draft and refuse duplicates"
+        );
+        assert!(
+            draft_job.contains("never delete a valid draft because of its URL"),
+            "A rerun must preserve a correctly associated draft despite its untagged URL"
+        );
+        assert!(
             draft_job.contains("if [[ \"$RELEASE_VERSION\" == *-* ]]; then") && draft_job.contains("prerelease_flag+=(--prerelease)"),
             "Only SemVer prereleases are marked prerelease"
         );
         assert!(
-            draft_job.contains("--draft \"${prerelease_flag[@]}\""),
+            draft_job.contains("--draft --verify-tag \"${prerelease_flag[@]}\""),
             "Release creation must remain an unpublished draft with conditional prerelease status"
         );
         assert!(
