@@ -23,7 +23,11 @@ pub(crate) struct Runtime {
     #[cfg(not(target_arch = "wasm32"))]
     check_requested: bool,
     #[cfg(not(target_arch = "wasm32"))]
-    auto_check_started: bool,
+    desktop: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    retry_after: Option<i64>,
+    #[cfg(not(target_arch = "wasm32"))]
+    checked_channel: Option<Channel>,
     #[cfg(not(target_arch = "wasm32"))]
     repaint: Option<egui::Context>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -45,6 +49,12 @@ pub(crate) struct Runtime {
 }
 
 impl VectorcraftApp {
+    /// Start the timer only in the desktop host, after preferences are restored.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn start_update_timer(&mut self) {
+        self.updates_rt.desktop = true;
+    }
+
     /// Enables or disables the optional FigureIDE background release check.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn set_startup_update_check(&mut self, on: bool) {
@@ -123,7 +133,8 @@ fn from_api_response(response: Fetched, channel: Channel, current: &str) -> Resu
             || "GitHub's API rate limit was reached. Try again later.".to_string(),
             |at| format!("GitHub's API rate limit was reached (try again after Unix time {at})."),
         )),
-        Fetched::NotModified | Fetched::NotFound => Ok(None),
+        Fetched::NotModified => Ok(None),
+        Fetched::NotFound => Err("GitHub could not find the FigureIDE release feed.".into()),
     }
 }
 
@@ -270,6 +281,21 @@ fn start_install(app: &mut VectorcraftApp, ctx: &egui::Context, release: Release
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn check_delay(last: Option<i64>, retry: Option<i64>, now: i64) -> u64 {
+    let remaining = if let Some(at) = retry {
+        at.saturating_sub(now).clamp(0, 900)
+    } else {
+        last.filter(|&t| t <= now).map_or(0, |t| 3600_i64.saturating_sub(now.saturating_sub(t)).max(0))
+    };
+    remaining as u64
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn remind(settings: &updates_client::Settings, tag: &str, now: i64) -> bool {
+    settings.notified_version.as_deref() != Some(tag) || settings.notified_at.is_none_or(|at| at > now || now.saturating_sub(at) >= 86400)
+}
+
 pub(crate) fn tick(app: &mut VectorcraftApp, ctx: &egui::Context) {
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -277,15 +303,27 @@ pub(crate) fn tick(app: &mut VectorcraftApp, ctx: &egui::Context) {
         #[cfg(any(windows, target_os = "linux"))]
         app.updates_rt.installation_safe.store(safe_to_replace(app), std::sync::atomic::Ordering::Release);
         let now = craft_update::now();
-        if !app.updates_rt.auto_check_started {
-            app.updates_rt.auto_check_started = true;
-            let due = app.ui.updates.last_successful_check.is_none_or(|last| now.saturating_sub(last) >= 24 * 60 * 60);
-            if app.ui.updates.automatic_checks && due && app.updates_rt.check_rx.is_none() {
-                begin_check(app, ctx, false);
+        if app.updates_rt.check_rx.is_none() && app.updates_rt.download_rx.is_none() {
+            let channel = app.ui.updates.channel;
+            if app.updates_rt.checked_channel.is_some_and(|old| old != channel) {
+                app.ui.updates.last_successful_check = None;
+                app.updates_rt.retry_after = None;
             }
-        }
-        if app.updates_rt.check_requested && app.updates_rt.check_rx.is_none() {
-            begin_check(app, ctx, true);
+            app.updates_rt.checked_channel = Some(channel);
+            let manual = app.updates_rt.check_requested;
+            let automatic =
+                app.updates_rt.desktop && app.ui.updates.automatic_checks && !app.updates_rt.manual_window_open && app.updates_rt.available.is_none();
+            if manual || automatic {
+                let wait = check_delay(app.ui.updates.last_successful_check, app.updates_rt.retry_after, now);
+                if manual || wait == 0 {
+                    app.updates_rt.retry_after = Some(now.saturating_add(900));
+                    app.updates_rt.check_requested = false;
+                    begin_check(app, ctx, manual);
+                    ctx.request_repaint_after(std::time::Duration::from_secs(900));
+                } else {
+                    ctx.request_repaint_after(std::time::Duration::from_secs(wait));
+                }
+            }
         }
         let result = app.updates_rt.check_rx.as_ref().and_then(|rx| match rx.try_recv() {
             Ok(result) => Some(result),
@@ -295,22 +333,31 @@ pub(crate) fn tick(app: &mut VectorcraftApp, ctx: &egui::Context) {
         if let Some(result) = result {
             app.updates_rt.check_rx = None;
             let requested = std::mem::take(&mut app.updates_rt.check_requested);
+            if app.updates_rt.checked_channel.is_some_and(|old| old != app.ui.updates.channel) {
+                app.updates_rt.check_requested = requested;
+                ctx.request_repaint();
+                return;
+            }
             match result {
                 Ok(available) => {
+                    app.updates_rt.retry_after = None;
+                    ctx.request_repaint_after(std::time::Duration::from_secs(3600));
                     app.ui.updates.last_successful_check = Some(now);
                     app.prefs_changed = true;
                     match available {
-                        Some(release) if app.ui.updates.skipped_version.as_deref() == Some(&release.tag) => {
+                        Some(release) if !requested && app.ui.updates.skipped_version.as_deref() == Some(&release.tag) => {
                             app.updates_rt.available = None;
-                            if requested {
-                                app.updates_rt.manual_window_open = true;
-                                app.updates_rt.status_message =
-                                    Some(tl!("You skipped FigureIDE {version}.").replace("{version}", &release.version_label()));
-                            }
                         }
                         Some(release) => {
-                            let already_notified = app.ui.updates.notified_version.as_deref() == Some(&release.tag);
-                            if requested || !already_notified {
+                            if requested || (app.ui.updates.automatic_checks && remind(&app.ui.updates, &release.tag, now)) {
+                                app.ui.updates.notified_at = Some(now);
+                                if app.updates_rt.verified_download.as_ref().is_some_and(|download| {
+                                    updates_client::Package::current()
+                                        .and_then(|p| updates_client::select_asset(&release, p))
+                                        .is_none_or(|asset| download.path.file_name() != Some(std::ffi::OsStr::new(&asset.name)))
+                                }) {
+                                    app.updates_rt.verified_download = None;
+                                }
                                 app.ui.updates.notified_version = Some(release.tag.clone());
                                 app.prefs_changed = true;
                                 app.updates_rt.available = Some(release);
@@ -334,8 +381,6 @@ pub(crate) fn tick(app: &mut VectorcraftApp, ctx: &egui::Context) {
                 }
                 Err(error) => log::warn!("FigureIDE automatic update check failed: {error}"),
             }
-        } else if app.updates_rt.check_rx.is_some() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         let downloaded = app.updates_rt.download_rx.as_ref().and_then(|rx| match rx.try_recv() {
             Ok(result) => Some(result),
@@ -508,6 +553,56 @@ mod tests {
     use vectorcraft_engine::Session;
 
     #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn scheduled_checks_retry_and_remind_without_restarting() {
+        assert_eq!(check_delay(Some(100), None, 3699), 1);
+        assert_eq!(check_delay(Some(100), None, 3700), 0);
+        assert_eq!(check_delay(None, Some(950), 100), 850);
+        assert_eq!(check_delay(None, Some(950), 951), 0);
+        let settings = updates_client::Settings { notified_version: Some("v1".into()), notified_at: Some(10), ..Default::default() };
+        assert!(!remind(&settings, "v1", 200));
+        assert!(remind(&settings, "v1", 86410));
+        assert!(remind(&settings, "v2", 200));
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn automatic_check_respects_skip_but_manual_check_can_recover_it() {
+        let mut app = VectorcraftApp::new(Session::new(), Default::default());
+        app.start_update_timer();
+        let ctx = egui::Context::default();
+        let tag = "figureide-v1.0.0";
+        let feed = serde_json::json!([{
+            "tag_name": tag, "draft": false, "prerelease": false, "assets": [],
+            "name": tag, "body": "", "published_at": "2026-11-01T12:00:00Z",
+            "html_url": format!("{}/tag/{tag}", updates_client::RELEASES_PAGE)
+        }]);
+        app.ui.updates.skipped_version = Some(tag.into());
+        for manual in [false, true] {
+            let (tx, rx) = channel();
+            app.updates_rt.check_rx = Some(rx);
+            if manual {
+                check(&mut app).unwrap();
+            }
+            tx.send(updates_client::newest_release(&feed.to_string(), Channel::Beta, "0.3.0")).unwrap();
+            tick(&mut app, &ctx);
+            assert!(app.ui.updates.last_successful_check.is_some());
+            assert_eq!(app.updates_rt.available.is_some(), manual);
+            assert_eq!(app.updates_rt.manual_window_open, manual);
+        }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    #[ignore = "requires the published GitHub feed and Windows release archive"]
+    fn published_windows_upgrade_from_beta() {
+        let release = fetch_latest(Channel::Beta, "0.2.1-beta.1").unwrap().unwrap();
+        let package =
+            updates_client::download_verified(&release, updates_client::Package::WindowsX64, &craft_update::Stop::default(), &mut |_| {}).unwrap();
+        eprintln!("verified {} {}", release.tag, package.path.display());
+    }
+
+    #[test]
     fn default_settings_enable_beta_checks_without_blocking() {
         let app = VectorcraftApp::new(Session::new(), Default::default());
         assert!(app.ui.updates.automatic_checks);
@@ -530,6 +625,6 @@ mod tests {
     fn mocked_github_responses_surface_rate_limit_and_malformed_api_errors() {
         assert!(from_api_response(Fetched::RateLimited { reset: None }, Channel::Beta, "0.2.0-beta.1").unwrap_err().contains("rate limit"));
         assert!(from_api_response(Fetched::Body { text: "{}".into(), etag: None }, Channel::Beta, "0.2.0-beta.1").is_err());
-        assert!(from_api_response(Fetched::NotFound, Channel::Beta, "0.2.0-beta.1").unwrap().is_none());
+        assert!(from_api_response(Fetched::NotFound, Channel::Beta, "0.2.0-beta.1").is_err());
     }
 }

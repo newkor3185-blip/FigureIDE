@@ -25,11 +25,19 @@ pub struct Settings {
     pub last_successful_check: Option<i64>,
     pub skipped_version: Option<String>,
     pub notified_version: Option<String>,
+    pub notified_at: Option<i64>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { automatic_checks: true, channel: Channel::Beta, last_successful_check: None, skipped_version: None, notified_version: None }
+        Self {
+            automatic_checks: true,
+            channel: Channel::Beta,
+            last_successful_check: None,
+            skipped_version: None,
+            notified_version: None,
+            notified_at: None,
+        }
     }
 }
 

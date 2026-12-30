@@ -1,10 +1,13 @@
 # FigureIDE desktop updates
 
 FigureIDE's desktop updater checks only the public GitHub Releases API for
-`newkor3185-blip/FigureIDE`. It does not use VectorCraft's release feed. Startup
-checks run in a background thread, are enabled by default, and are limited to
-one successful check per 24 hours. Help → Check for Updates always makes a new
-request. Update preferences are saved with the existing FigureIDE UI settings.
+`newkor3185-blip/FigureIDE`. It does not use VectorCraft's release feed. Background
+checks are enabled by default. FigureIDE checks at startup when due and every
+hour while open. After a failure it retries in 15 minutes. **Later** defers
+the same release for 24 hours. **Skip This Version** suppresses automatic
+reminders for that tag. Help → Check for Updates bypasses both preferences
+and the timer, sharing a request already in progress. Update preferences are
+saved with the existing FigureIDE UI settings.
 
 The default channel is **Beta**. Beta accepts newer beta and stable semantic
 versions; Stable ignores prereleases. Draft releases, malformed tags, other tag

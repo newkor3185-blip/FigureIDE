@@ -955,14 +955,21 @@ fn consume_key_no_repeat(input: &mut egui::InputState, modifiers: egui::Modifier
     triggered
 }
 
+pub(crate) fn interrupt_on_escape(app: &mut crate::VectorcraftApp, ctx: &egui::Context) -> bool {
+    if app.scientific.cancel.is_none() || !ctx.input_mut(|input| consume_key_no_repeat(input, egui::Modifiers::NONE, egui::Key::Escape)) {
+        return false;
+    }
+    control_r_session(&mut app.scientific, false);
+    true
+}
+
 /// R source shortcuts take precedence over canvas commands only while the active R editor owns focus.
 pub(crate) fn handle_shortcuts(app: &mut crate::VectorcraftApp, ctx: &egui::Context) -> bool {
     if !app.scientific.enabled {
         return false;
     }
     poll_messages(app);
-    if app.scientific.cancel.is_some() && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-        control_r_session(&mut app.scientific, false);
+    if interrupt_on_escape(app, ctx) {
         return true;
     }
     let layout = ctx.data(|d| d.get_temp::<WorkspaceGeometry>(workspace_geometry_id())).unwrap_or_default();
@@ -4532,6 +4539,26 @@ mod tests {
         poll_messages(app);
         assert!(!app.scientific.running, "R worker timed out: {}", app.scientific.r_status);
         assert!(app.scientific.execution_queue.is_empty(), "R queue timed out: {} items remain", app.scientific.execution_queue.len());
+    }
+
+    #[test]
+    fn targeted_escape_interrupts_busy_r_without_window_focus() {
+        let mut app = crate::VectorcraftApp::new(vectorcraft_engine::Session::new(), Default::default());
+        let flag = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
+        app.scientific.running = true;
+        app.scientific.cancel = Some(flag.clone());
+        app.synthetic_frame = true;
+        let escape = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        for targeted in [false, true] {
+            let ctx = egui::Context::default();
+            if targeted {
+                app.injected_events.push(escape.clone());
+            }
+            let input = egui::RawInput { focused: false, events: vec![escape.clone()], ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| crate::shortcuts::handle(&mut app, ui.ctx()));
+            output.textures_delta.clear();
+            assert_eq!(flag.load(std::sync::atomic::Ordering::Acquire), u8::from(targeted));
+        }
     }
 
     #[test]
