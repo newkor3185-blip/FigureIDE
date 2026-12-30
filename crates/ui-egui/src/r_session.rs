@@ -165,6 +165,9 @@ repeat {
     tryCatch({
       captured_plot_files <- evaluate_source(payload, stream_path, file.path(dirname(response_path), paste0("plot-", request_id)))
       character()
+    }, interrupt = function(condition) {
+      captured_error <<- "Interrupted by user"
+      character()
     }, error = function(condition) {
       captured_error <<- conditionMessage(condition)
       character()
@@ -427,10 +430,17 @@ repeat {
       if (is.na(start) || is.na(page_size) || start < 0L || page_size < 1L || page_size > 200L) stop("Invalid data page range")
       if (!exists(object_name, envir = .GlobalEnv, inherits = FALSE)) stop(sprintf("Object '%s' not found in R environment", object_name))
       object <- get(object_name, envir = .GlobalEnv, inherits = FALSE)
-      if (is.matrix(object)) {
-        object <- as.data.frame(object)
-      } else if (is.factor(object) || (is.vector(object) && !is.list(object))) {
-        object <- data.frame(Value = object)
+      original_total <- NULL
+      if (is.matrix(object) || is.factor(object) || (is.vector(object) && !is.list(object))) {
+        # Slice before coercion so a page never copies the entire matrix.
+        original_total <- NROW(object)
+        selected <- if (start < original_total) start + seq_len(min(page_size, original_total - start)) else integer()
+        object <- if (is.matrix(object)) {
+          as.data.frame(object[selected, , drop = FALSE])
+        } else {
+          data.frame(Value = object[selected])
+        }
+        start <- 0L
       } else if (!is.data.frame(object)) {
         df_attempt <- tryCatch(as.data.frame(object), error = function(e) NULL)
         if (!is.null(df_attempt)) {
@@ -465,7 +475,7 @@ repeat {
         cells <- strsplit(row, "\t", fixed = TRUE)[[1L]]
         paste(vapply(cells, encode, character(1L)), collapse = "\t")
       }, character(1L))
-      cat(paste(c(paste("DATA", total, column_line, sep = "|"), encoded_rows), collapse = "\n"))
+      cat(paste(c(paste("DATA", if (is.null(original_total)) total else original_total, column_line, sep = "|"), encoded_rows), collapse = "\n"))
     } else if (mode == "EXPR") {
       parts <- strsplit(payload, "\n", fixed = TRUE)[[1L]]
       cursor_line <- suppressWarnings(as.integer(parts[[1L]]))
@@ -703,6 +713,7 @@ repeat {
 pub(crate) struct RSession {
     process: Option<RProcess>,
     next_request_id: u64,
+    pub(crate) cancel: Option<std::sync::Arc<std::sync::atomic::AtomicU8>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -765,7 +776,7 @@ struct RProcess {
 
 impl Default for RSession {
     fn default() -> Self {
-        Self { process: None, next_request_id: 1 }
+        Self { process: None, next_request_id: 1, cancel: None }
     }
 }
 
@@ -1106,7 +1117,23 @@ impl RSession {
                 execution_output.push_str(&chunk);
             }
         };
+        #[cfg(unix)]
+        let mut signalled = false;
         loop {
+            let cancel = self.cancel.as_ref().map_or(0, |flag| flag.load(Ordering::Acquire));
+            if cancel != 0 && !process.response_path.is_file() {
+                #[cfg(unix)]
+                if cancel == 1 && !signalled {
+                    signalled = true;
+                    let _ = Command::new("kill").arg("-INT").arg(process.child.id().to_string()).status();
+                }
+                if cancel >= 2 || !cfg!(unix) {
+                    process.child.kill().map_err(|error| format!("Could not interrupt R: {error}"))?;
+                    let _ = process.child.wait();
+                    self.process = None;
+                    return Err("R session stopped by user".into());
+                }
+            }
             if execution_mode {
                 drain_console_log(&process.console_path, &mut console_offset, &mut console_buffer, false, &mut deliver_output)?;
             }
@@ -1565,6 +1592,25 @@ mod tests {
     }
 
     #[test]
+    fn force_stop_interrupts_sleep_and_next_execution_starts_cleanly() {
+        if super::find_rscript().is_err() {
+            return;
+        }
+        let mut session = RSession::default();
+        session.execute("probe <- 42").unwrap();
+        let flag = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
+        session.cancel = Some(flag.clone());
+        let started = std::time::Instant::now();
+        let result = session.execute_streaming("cat('ready\\n'); flush(stdout()); Sys.sleep(10)", &mut |_| {
+            flag.store(2, std::sync::atomic::Ordering::Release);
+        });
+        session.cancel = None;
+        assert!(result.is_err());
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert!(session.execute("stopifnot(!exists('probe'))").unwrap().error.is_none());
+    }
+
+    #[test]
     fn editor_queries_skip_workspace_metadata() {
         if super::find_rscript().is_err() {
             return;
@@ -1729,6 +1775,13 @@ mod tests {
         assert_eq!(page.columns.first().map(|column| column.0.as_str()), Some("mpg"));
         assert_eq!(page.rows.len(), 5);
         assert_eq!(page.rows.first().and_then(|row| row.first()).map(String::as_str), Some("17.8"));
+
+        session.execute("paged <- matrix(seq_len(2000000L), ncol = 2L)").unwrap();
+        let tail = session.data_page("paged", 999_998, 5).unwrap();
+        assert_eq!(tail.total_rows, 1_000_000);
+        assert_eq!(tail.rows.len(), 2);
+        assert_eq!(tail.rows[0][0], "999999");
+        assert!(session.data_page("paged", 1_000_000, 5).unwrap().rows.is_empty());
 
         let removed = session.remove_object("x").unwrap();
         assert!(!removed.objects.iter().any(|object| object.variable == "x"));

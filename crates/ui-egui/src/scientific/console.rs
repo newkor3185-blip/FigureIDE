@@ -17,11 +17,22 @@ fn show_console_contents(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) {
         if ui.small_button("Clear console").on_hover_text("Clear transcript (Ctrl+L); keep R objects and history").clicked() {
             clear_console_transcript(&mut app.scientific);
         }
+        if let Some(cancel) = &app.scientific.cancel {
+            let stopping = cancel.load(std::sync::atomic::Ordering::Acquire) != 0;
+            let force = stopping || !cfg!(unix);
+            let label = if force { "Stop R (discard objects)" } else { "Stop" };
+            if ui.button(egui::RichText::new(label).color(ui.visuals().error_fg_color)).clicked() {
+                if force {
+                    cancel.store(2, std::sync::atomic::Ordering::Release);
+                }
+                super::control_r_session(&mut app.scientific, false);
+            }
+        }
         show_console_status(&app.scientific, ui);
     });
     ui.add_space(2.0);
     let t = crate::theme::Tokens::get(ui.ctx());
-    let lines: Vec<_> = app.scientific.console_output.split_terminator('\n').map(str::to_owned).collect();
+    let line_count = app.scientific.console_output.split_terminator('\n').count();
     let row_height = ui.text_style_height(&egui::TextStyle::Monospace).max(1.0);
     let stick_to_bottom = app.scientific.console_scroll_at_bottom;
     if app.scientific.console_input.contains('\r') {
@@ -53,28 +64,27 @@ fn show_console_contents(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) {
                     // Long visible output can expand the content's width. Keep the live editor
                     // at the viewport width so revealing it never aligns to a long line's tail.
                     let input_width = ui.available_width();
-                    let output_height = pitch * lines.len() as f32;
-                    let first = ((viewport.min.y / pitch).floor().max(0.0) as usize).min(lines.len());
-                    let last = ((viewport.max.y / pitch).ceil().max(0.0) as usize).saturating_add(1).min(lines.len());
+                    let output_height = pitch * line_count as f32;
+                    let first = ((viewport.min.y / pitch).floor().max(0.0) as usize).min(line_count);
+                    let last = ((viewport.max.y / pitch).ceil().max(0.0) as usize).saturating_add(1).min(line_count);
                     let visible = egui::Rect::from_min_max(
                         egui::pos2(origin.x, origin.y + first as f32 * pitch),
                         egui::pos2(ui.max_rect().right(), origin.y + last as f32 * pitch),
                     );
                     ui.scope_builder(egui::UiBuilder::new().id_salt("console-visible-output").max_rect(visible), |ui| {
                         ui.skip_ahead_auto_ids(first);
-                        for row in first..last {
-                            if let Some(line) = lines.get(row) {
-                                let color = console_line_color(line, ui.visuals());
-                                ui.add(
-                                    egui::Label::new(egui::RichText::new(line).monospace().color(color))
-                                        .wrap_mode(egui::TextWrapMode::Extend)
-                                        .selectable(true),
-                                );
-                            }
+                        let visible_lines = app.scientific.console_output.split_terminator('\n').skip(first).take(last.saturating_sub(first));
+                        for line in visible_lines {
+                            let color = console_line_color(line, ui.visuals());
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(line).monospace().color(color))
+                                    .wrap_mode(egui::TextWrapMode::Extend)
+                                    .selectable(true),
+                            );
                         }
                     });
                     let input_rect = egui::Rect::from_min_size(egui::pos2(origin.x, origin.y + output_height), egui::vec2(input_width, input_height));
-                    if !lines.is_empty() {
+                    if line_count != 0 {
                         ui.painter().hline(input_rect.x_range(), origin.y + output_height, egui::Stroke::new(1.0, t.divider));
                     }
                     let response = ui
@@ -436,7 +446,7 @@ fn show_console_status(workspace: &Workspace, ui: &mut egui::Ui) {
         RIndicator::Disconnected => ("Disconnected", indicator.color()),
     };
     ui.colored_label(color, format!("● {label}")).on_hover_text(
-        "Console output is selectable and copyable. R code cannot be safely interrupted in this session; Stop R ends the session and loses its in-memory objects.",
+        "Stop requests an interrupt on Unix. Stop R ends the session and discards unsaved R objects.",
     );
 }
 
