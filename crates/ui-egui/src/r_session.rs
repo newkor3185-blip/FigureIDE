@@ -665,7 +665,10 @@ repeat {
   output_text <- paste(captured_output, collapse = "\n")
   warning_text <- paste(c(captured_warnings, captured_messages), collapse = "\n")
   status <- if (nzchar(captured_error)) "ERROR" else "OK"
-  object_names <- ls(envir = .GlobalEnv, all.names = TRUE)
+  # Editor queries consume only their payload. Avoid dispatching dim/length
+  # on every workspace object while parsing or completing code.
+  needs_objects <- execution_mode || mode %in% c("REMOVE", "CLEAR", "RENDER", "APPLY_RDATA", "INSPECT")
+  object_names <- if (needs_objects) ls(envir = .GlobalEnv, all.names = TRUE) else character()
   object_metadata <- paste(vapply(object_names, function(name) {
     fields <- tryCatch({
       if (bindingIsActive(name, .GlobalEnv)) {
@@ -688,7 +691,11 @@ repeat {
                     encode_hex(enc2utf8(getwd())), encode_hex(paste(captured_plot_files, collapse = "\n")), sep = "\t")
   response_tmp <- paste0(response_path, ".tmp")
   writeLines(response, response_tmp, useBytes = TRUE)
-  file.rename(response_tmp, response_path)
+  for (attempt in seq_len(10L)) {
+    if (suppressWarnings(file.rename(response_tmp, response_path))) break
+    if (attempt == 10L) stop("Could not publish R response")
+    Sys.sleep(0.02)
+  }
 }
 })
 "#;
@@ -1158,6 +1165,8 @@ impl RSession {
                         plots,
                     });
                 }
+                // The bridge publishes one atomic response per request.
+                return Err(format!("Invalid R response for request {request_id} ({mode})"));
             }
             if let Some(status) = process.child.try_wait().map_err(|error| format!("Could not check R: {error}"))? {
                 let diagnostics = std::fs::read_to_string(&process.stderr_path).unwrap_or_default();
@@ -1190,15 +1199,15 @@ fn drain_console_log(
         let mut file = std::fs::File::open(path).map_err(|error| format!("Could not read R console output: {error}"))?;
         file.seek(SeekFrom::Start(*offset)).map_err(|error| format!("Could not seek R console output: {error}"))?;
         let mut new_bytes = Vec::new();
-        file.read_to_end(&mut new_bytes).map_err(|error| format!("Could not read R console output: {error}"))?;
+        // Do not chase a producer that keeps appending while we read.
+        let available = metadata.len() - *offset;
+        let limit = if flush_partial { available } else { available.min(256 * 1024) };
+        file.take(limit).read_to_end(&mut new_bytes).map_err(|error| format!("Could not read R console output: {error}"))?;
         *offset = offset.saturating_add(new_bytes.len() as u64);
         pending.extend_from_slice(&new_bytes);
     }
-    let candidate_len = if flush_partial || pending.len() >= 64 * 1024 {
-        pending.len()
-    } else {
-        pending.iter().rposition(|byte| *byte == b'\n').map_or(0, |index| index + 1)
-    };
+    // Progress messages from cat() need not end in a newline.
+    let candidate_len = pending.len();
     let mut emit_len = if flush_partial {
         candidate_len
     } else {
@@ -1535,6 +1544,36 @@ mod tests {
         assert!(session.restart().is_ok());
         assert!(session.execute("shared_value").is_ok_and(|result| result.error.is_some()));
         assert!(session.stop().is_ok());
+    }
+
+    #[test]
+    fn console_progress_is_visible_before_newline_and_final_drain_is_lossless() {
+        let path = std::env::temp_dir().join(format!("vectorcraft-progress-{}.log", std::process::id()));
+        let mut offset = 0;
+        let mut pending = Vec::new();
+        let mut output = String::new();
+        std::fs::write(&path, "진행 10%").unwrap();
+        super::drain_console_log(&path, &mut offset, &mut pending, false, &mut |chunk| output.push_str(&chunk)).unwrap();
+        assert_eq!(output, "진행 10%");
+        let full = format!("{output}{}", "x".repeat(512 * 1024));
+        std::fs::write(&path, &full).unwrap();
+        super::drain_console_log(&path, &mut offset, &mut pending, false, &mut |chunk| output.push_str(&chunk)).unwrap();
+        assert!(output.len() < full.len());
+        super::drain_console_log(&path, &mut offset, &mut pending, true, &mut |chunk| output.push_str(&chunk)).unwrap();
+        assert_eq!(output, full);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn editor_queries_skip_workspace_metadata() {
+        if super::find_rscript().is_err() {
+            return;
+        }
+        let mut session = RSession::default();
+        assert!(!session.execute("probe <- 42").unwrap().objects.is_empty());
+        assert!(session.request("PARSE", "probe").unwrap().objects.is_empty());
+        assert!(session.request("COMPLETE_META", "GETWD").unwrap().objects.is_empty());
+        assert_eq!(session.execute("probe").unwrap().output.trim(), "[1] 42");
     }
 
     #[test]
