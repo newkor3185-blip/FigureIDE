@@ -4055,6 +4055,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
+name = "r-interrupt"
+version = "0.3.0"
+
+[[package]]
 name = "rand"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6417,6 +6421,7 @@ dependencies = [
  "image",
  "log",
  "plist",
+ "r-interrupt",
  "regex",
  "rustix 1.1.5",
  "serde",

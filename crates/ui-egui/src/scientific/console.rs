@@ -19,13 +19,12 @@ fn show_console_contents(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) {
         }
         if let Some(cancel) = &app.scientific.cancel {
             let stopping = cancel.load(std::sync::atomic::Ordering::Acquire) != 0;
-            let force = stopping || !cfg!(unix);
-            let label = if force { "Stop R (discard objects)" } else { "Stop" };
-            if ui.button(egui::RichText::new(label).color(ui.visuals().error_fg_color)).clicked() {
-                if force {
-                    cancel.store(2, std::sync::atomic::Ordering::Release);
-                }
+            let red = ui.visuals().error_fg_color;
+            if ui.add_enabled(!stopping, egui::Button::new(egui::RichText::new("Stop (Esc)").color(red))).clicked() {
                 super::control_r_session(&mut app.scientific, false);
+            } else if stopping && ui.button(egui::RichText::new("Force Stop (discard all R objects)").color(red)).clicked() {
+                cancel.store(2, std::sync::atomic::Ordering::Release);
+                app.scientific.execution_queue.clear();
             }
         }
         show_console_status(&app.scientific, ui);
@@ -445,9 +444,8 @@ fn show_console_status(workspace: &Workspace, ui: &mut egui::Ui) {
         RIndicator::Ready => ("Ready", indicator.color()),
         RIndicator::Disconnected => ("Disconnected", indicator.color()),
     };
-    ui.colored_label(color, format!("● {label}")).on_hover_text(
-        "Stop requests an interrupt on Unix. Stop R ends the session and discards unsaved R objects.",
-    );
+    ui.colored_label(color, format!("● {label}"))
+        .on_hover_text("Stop or Esc interrupts the command. Force Stop ends the session and discards unsaved R objects.");
 }
 
 #[cfg(test)]

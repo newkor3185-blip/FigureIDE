@@ -528,7 +528,7 @@ pub(crate) fn save_r_workspace_to_project_atomic(app: &mut VectorcraftApp, proje
 
     // Serialize using the persistent R session to the temporary file
     let (count, bytes) = {
-        let mut session = app.scientific.session.lock().map_err(|e| format!("R session lock error: {e}"))?;
+        let mut session = app.scientific.session.try_lock().map_err(|e| format!("R workspace unavailable, retry when idle: {e}"))?;
         match session.save_rdata(&tmp_path.to_string_lossy()) {
             Ok(res) => res,
             Err(e) => {
@@ -767,7 +767,7 @@ pub(crate) fn save_r_workspace_command(app: &mut VectorcraftApp, p: &Value) -> R
 
     let res = {
         let session = std::sync::Arc::clone(&app.scientific.session);
-        let mut session = session.lock().map_err(|e| format!("R session lock error: {e}"))?;
+        let mut session = session.try_lock().map_err(|e| format!("R workspace unavailable, retry when idle: {e}"))?;
         session.save_rdata(&tmp_path.to_string_lossy())
     };
     let (count, bytes) = match res {
@@ -853,7 +853,7 @@ pub(crate) fn load_r_workspace_command(app: &mut VectorcraftApp, p: &Value) -> R
 
     // Inspect the RData file first for collisions
     let inspection = {
-        let mut session = app.scientific.session.lock().map_err(|e| format!("R session lock error: {e}"))?;
+        let mut session = app.scientific.session.try_lock().map_err(|e| format!("R workspace unavailable, retry when idle: {e}"))?;
         session.inspect_rdata(&path)?
     };
     if !inspection.collisions.is_empty() {

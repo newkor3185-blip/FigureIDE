@@ -43,7 +43,7 @@ describe_object <- function(name, object, classes, dimensions) {
   category <- if (is.function(object)) "Functions" else if (tabular) "Data" else "Values"
   element_count <- if (length(dimensions) >= 1L && isS4(object)) as.double(dimensions[[1L]]) else as.double(length(object))
   signature <- paste(class_name, typeof(object), length(object), paste(dimensions, collapse = "x"), sep = ":")
-  size <- if (isS4(object) || element_count > 5000) format_object_size(name, object, signature) else ""
+  size <- if (!isS4(object) && is.atomic(object) && !is.character(object) && element_count > 5000) format_object_size(name, object, signature) else ""
   size_suffix <- if (nzchar(size)) paste0(", ", size) else ""
   if (category == "Functions") {
     arguments <- tryCatch(names(formals(object)), error = function(condition) character())
@@ -106,7 +106,6 @@ evaluate_source <- function(source, output_path, plot_prefix) {
       },
       warning = function(condition) {
         warning_text <- sub("[\\r\\n]+$", "", conditionMessage(condition))
-        captured_warnings <<- c(captured_warnings, warning_text)
         flush(output_connection)
         writeLines(paste0("Warning: ", warning_text), output_connection, useBytes = TRUE)
         flush(output_connection)
@@ -114,7 +113,6 @@ evaluate_source <- function(source, output_path, plot_prefix) {
       },
       message = function(condition) {
         message_text <- sub("[\\r\\n]+$", "", conditionMessage(condition))
-        captured_messages <<- c(captured_messages, message_text)
         flush(output_connection)
         writeLines(paste0("Info: ", message_text), output_connection, useBytes = TRUE)
         flush(output_connection)
@@ -140,9 +138,12 @@ evaluate_source <- function(source, output_path, plot_prefix) {
 args <- commandArgs(trailingOnly = TRUE)
 request_path <- args[[1L]]
 response_path <- args[[2L]]
+suspendInterrupts({
 repeat {
+  # Consume late signals outside the next command's interrupt handler.
+  tryCatch(allowInterrupts(Sys.sleep(0)), interrupt = function(e) NULL)
   if (!file.exists(request_path)) {
-    Sys.sleep(0.02)
+    Sys.sleep(0.01)
     next
   }
   request <- readLines(request_path, n = 1L, warn = FALSE)
@@ -163,7 +164,9 @@ repeat {
   if (execution_mode) unlink(stream_path)
   captured_output <- if (execution_mode) {
     tryCatch({
-      captured_plot_files <- evaluate_source(payload, stream_path, file.path(dirname(response_path), paste0("plot-", request_id)))
+      marker <- file.path(dirname(response_path), paste0("active-", request_id))
+      file.create(marker)
+      captured_plot_files <- allowInterrupts(evaluate_source(payload, stream_path, file.path(dirname(response_path), paste0("plot-", request_id))))
       character()
     }, interrupt = function(condition) {
       captured_error <<- "Interrupted by user"
@@ -172,6 +175,9 @@ repeat {
       captured_error <<- conditionMessage(condition)
       character()
     })
+    # Cleanup also runs after an interrupt.
+    unlink(marker)
+    character()
   } else tryCatch(capture.output({
       if (mode == "PARSE") {
       tryCatch({
@@ -431,11 +437,16 @@ repeat {
       if (!exists(object_name, envir = .GlobalEnv, inherits = FALSE)) stop(sprintf("Object '%s' not found in R environment", object_name))
       object <- get(object_name, envir = .GlobalEnv, inherits = FALSE)
       original_total <- NULL
-      if (is.matrix(object) || is.factor(object) || (is.vector(object) && !is.list(object))) {
+      sparse <- inherits(object, "sparseMatrix")
+      if (sparse || is.matrix(object) || is.factor(object) || (is.vector(object) && !is.list(object))) {
         # Slice before coercion so a page never copies the entire matrix.
         original_total <- NROW(object)
         selected <- if (start < original_total) start + seq_len(min(page_size, original_total - start)) else integer()
-        object <- if (is.matrix(object)) {
+        object <- if (sparse) {
+          if (length(selected) * as.double(ncol(object)) > 1e6) stop("Sparse page too wide. Select fewer columns in R.")
+          sparse_page <- as.matrix(object[selected, , drop = FALSE])
+          as.data.frame(sparse_page)
+        } else if (is.matrix(object)) {
           as.data.frame(object[selected, , drop = FALSE])
         } else {
           data.frame(Value = object[selected])
@@ -461,6 +472,14 @@ repeat {
       }, character(1L)), collapse = "\t")
       total <- nrow(object)
       if (is.null(total)) total <- 0L
+      if (sparse) {
+        # Encode repeated values (especially zeros) once per page.
+        values <- as.character(sparse_page)
+        values[is.na(values)] <- "NA"
+        keys <- unique(values)
+        encoded <- matrix(vapply(keys, encode, character(1L), USE.NAMES = FALSE)[match(values, keys)], nrow = total, ncol = ncol(sparse_page))
+        encoded_rows <- vapply(seq_len(total), function(i) paste(encoded[i, ], collapse = "\t"), character(1L))
+      } else {
       if (total > 0L && start < total) {
         indices <- seq.int(start + 1L, min(total, start + page_size))
         rows <- vapply(indices, function(row) paste(vapply(seq_along(object), function(column) {
@@ -475,6 +494,7 @@ repeat {
         cells <- strsplit(row, "\t", fixed = TRUE)[[1L]]
         paste(vapply(cells, encode, character(1L)), collapse = "\t")
       }, character(1L))
+      }
       cat(paste(c(paste("DATA", if (is.null(original_total)) total else original_total, column_line, sep = "|"), encoded_rows), collapse = "\n"))
     } else if (mode == "EXPR") {
       parts <- strsplit(payload, "\n", fixed = TRUE)[[1L]]
@@ -708,6 +728,7 @@ repeat {
   }
 }
 })
+})
 "#;
 
 pub(crate) struct RSession {
@@ -795,6 +816,23 @@ pub(crate) fn configure_background_r_command(command: &mut Command) {
     }
 }
 
+#[cfg(windows)]
+fn interrupt_terminal(pid: u32) -> bool {
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let mut helper = Command::new(exe);
+    configure_background_r_command(&mut helper);
+    #[cfg(test)]
+    helper.args(["--exact", "r_session::interrupt_subprocess", "--ignored"]);
+    helper.env("FIGUREIDE_INTERRUPT_GROUP", pid.to_string()).status().is_ok_and(|status| status.success())
+}
+
+#[cfg(all(windows, test))]
+#[test]
+#[ignore = "entry point for the child process only"]
+fn interrupt_subprocess() {
+    assert_eq!(r_interrupt::r_interrupt_helper(), Some(std::process::ExitCode::SUCCESS));
+}
+
 impl RSession {
     pub(crate) fn start(&mut self) -> Result<String, String> {
         if let Some(process) = self.process.as_mut() {
@@ -819,18 +857,26 @@ impl RSession {
         let stderr_path = session_dir.join("stderr.log");
         std::fs::write(&bridge_path, BRIDGE).map_err(|error| format!("Could not write the R session bridge: {error}"))?;
         let stderr = std::fs::File::create(&stderr_path).map_err(|error| format!("Could not create R diagnostic log: {error}"))?;
-        let mut command = Command::new(&executable);
-        command
-            .arg("--vanilla")
-            .arg("--slave")
-            .arg(&bridge_path)
-            .arg(&request_path)
-            .arg(&response_path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::from(stderr));
         #[cfg(windows)]
-        configure_background_r_command(&mut command);
+        let terminal =
+            [executable.with_file_name("Rterm.exe"), executable.with_file_name("x64").join("Rterm.exe")].into_iter().find(|path| path.is_file());
+        #[cfg(windows)]
+        let mut command = Command::new(terminal.as_ref().unwrap_or(&executable));
+        #[cfg(not(windows))]
+        let mut command = Command::new(&executable);
+        #[cfg(windows)]
+        if terminal.is_some() {
+            use std::os::windows::process::CommandExt as _;
+            configure_background_r_command(&mut command);
+            // Private hidden console and process group for targeted CTRL_BREAK_EVENT.
+            command.creation_flags(0x0800_0000 | 0x200).args(["--vanilla", "--slave", "-f"]).arg(&bridge_path).arg("--args");
+        } else {
+            configure_background_r_command(&mut command);
+            command.args(["--vanilla", "--slave"]).arg(&bridge_path);
+        }
+        #[cfg(not(windows))]
+        command.arg("--vanilla").arg("--slave").arg(&bridge_path);
+        command.arg(&request_path).arg(&response_path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::from(stderr));
         let child = command.spawn().map_err(|error| {
             let _ = std::fs::remove_dir_all(&session_dir);
             format!("Could not start {}: {error}", executable.display())
@@ -1117,17 +1163,36 @@ impl RSession {
                 execution_output.push_str(&chunk);
             }
         };
-        #[cfg(unix)]
+        let marker = process.request_path.with_file_name(format!("active-{request_id}"));
         let mut signalled = false;
+        #[cfg(windows)]
+        let mut retry = None::<std::time::Instant>;
         loop {
             let cancel = self.cancel.as_ref().map_or(0, |flag| flag.load(Ordering::Acquire));
             if cancel != 0 && !process.response_path.is_file() {
-                #[cfg(unix)]
-                if cancel == 1 && !signalled {
-                    signalled = true;
-                    let _ = Command::new("kill").arg("-INT").arg(process.child.id().to_string()).status();
+                // A console event can be accepted before R is ready to handle it.
+                // Retry once, only while this exact evaluation is still active.
+                #[cfg(windows)]
+                if cancel == 1 && retry.is_some_and(|sent| sent.elapsed() >= std::time::Duration::from_millis(300)) {
+                    retry = None;
+                    if marker.is_file() && !interrupt_terminal(process.child.id()) {
+                        deliver_output("Interrupt failed. Force Stop discards R objects.\n".into());
+                    }
                 }
-                if cancel >= 2 || !cfg!(unix) {
+                if cancel == 1 && execution_mode && !signalled && marker.is_file() {
+                    signalled = true;
+                    #[cfg(unix)]
+                    if !Command::new("kill").arg("-INT").arg(process.child.id().to_string()).status().is_ok_and(|s| s.success()) {
+                        deliver_output("Interrupt failed. Force Stop discards R objects.\n".into());
+                    }
+                    #[cfg(windows)]
+                    if interrupt_terminal(process.child.id()) {
+                        retry = Some(std::time::Instant::now());
+                    } else {
+                        deliver_output("Interrupt failed. Force Stop discards R objects.\n".into());
+                    }
+                }
+                if cancel >= 2 {
                     process.child.kill().map_err(|error| format!("Could not interrupt R: {error}"))?;
                     let _ = process.child.wait();
                     self.process = None;
@@ -1203,7 +1268,7 @@ impl RSession {
                     if diagnostics.trim().is_empty() { String::new() } else { format!(": {}", diagnostics.trim()) }
                 ));
             }
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
 }
@@ -1222,17 +1287,31 @@ fn drain_console_log(
         *offset = 0;
         pending.clear();
     }
-    if metadata.len() > *offset {
+    while metadata.len() > *offset {
         let mut file = std::fs::File::open(path).map_err(|error| format!("Could not read R console output: {error}"))?;
         file.seek(SeekFrom::Start(*offset)).map_err(|error| format!("Could not seek R console output: {error}"))?;
         let mut new_bytes = Vec::new();
         // Do not chase a producer that keeps appending while we read.
         let available = metadata.len() - *offset;
-        let limit = if flush_partial { available } else { available.min(256 * 1024) };
+        let limit = available.min(256 * 1024);
         file.take(limit).read_to_end(&mut new_bytes).map_err(|error| format!("Could not read R console output: {error}"))?;
+        if new_bytes.is_empty() {
+            break;
+        }
         *offset = offset.saturating_add(new_bytes.len() as u64);
         pending.extend_from_slice(&new_bytes);
+        emit_console_bytes(pending, false, on_output);
+        if !flush_partial {
+            return Ok(());
+        }
     }
+    if flush_partial {
+        emit_console_bytes(pending, true, on_output);
+    }
+    Ok(())
+}
+
+fn emit_console_bytes(pending: &mut Vec<u8>, flush_partial: bool, on_output: &mut dyn FnMut(String)) {
     // Progress messages from cat() need not end in a newline.
     let candidate_len = pending.len();
     let mut emit_len = if flush_partial {
@@ -1251,7 +1330,6 @@ fn drain_console_log(
         let bytes: Vec<_> = pending.drain(..emit_len).collect();
         on_output(String::from_utf8_lossy(&bytes).replace("\r\n", "\n"));
     }
-    Ok(())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1592,6 +1670,34 @@ mod tests {
     }
 
     #[test]
+    fn interrupt_preserves_environment_and_recovers() {
+        if find_rscript().is_err() {
+            return;
+        }
+        let mut session = RSession::default();
+        for code in ["Sys.sleep(10)", "repeat { result <- result + 1; if(result >= 1e8) break }"] {
+            let flag = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
+            session.cancel = Some(flag.clone());
+            let mut start = None;
+            let result = session
+                .execute_streaming(
+                    &format!("library(splines); preserved <- 999; f <- function() preserved; result <- 0; cat('ready\\n'); {code}"),
+                    &mut |_| {
+                        if start.is_none() {
+                            start = Some(std::time::Instant::now());
+                            flag.store(1, std::sync::atomic::Ordering::Release);
+                        }
+                    },
+                )
+                .unwrap();
+            eprintln!("interrupt elapsed {:?}", start.unwrap().elapsed());
+            assert_eq!(result.error.as_deref(), Some("Interrupted by user"));
+            session.cancel = None;
+            assert_eq!(session.execute("stopifnot(f()==999, 'package:splines' %in% search()); 1+1").unwrap().output.trim(), "[1] 2");
+        }
+    }
+
+    #[test]
     fn force_stop_interrupts_sleep_and_next_execution_starts_cleanly() {
         if super::find_rscript().is_err() {
             return;
@@ -1782,6 +1888,14 @@ mod tests {
         assert_eq!(tail.rows.len(), 2);
         assert_eq!(tail.rows[0][0], "999999");
         assert!(session.data_page("paged", 1_000_000, 5).unwrap().rows.is_empty());
+
+        if session.execute("requireNamespace('Matrix', quietly=TRUE)").unwrap().output.contains("TRUE") {
+            assert!(session.execute("sp <- Matrix::sparseMatrix(i=999999L,j=2L,x=42,dims=c(1000000L,3L))").unwrap().error.is_none());
+            let tail = session.data_page("sp", 999_998, 5).unwrap();
+            assert_eq!(tail.total_rows, 1_000_000);
+            assert_eq!(tail.rows[0], ["0", "42", "0"]);
+            assert_eq!(tail.rows[1], ["0", "0", "0"]);
+        }
 
         let removed = session.remove_object("x").unwrap();
         assert!(!removed.objects.iter().any(|object| object.variable == "x"));

@@ -835,6 +835,10 @@ Without a window (converting, scripting, the MCP server), use vectorcraft-cli:
 ";
 
 fn main() -> std::process::ExitCode {
+    #[cfg(windows)]
+    if let Some(status) = vectorcraft_ui_egui::r_interrupt_helper() {
+        return status;
+    }
     #[cfg(any(windows, target_os = "linux"))]
     let helper_args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     #[cfg(any(windows, target_os = "linux"))]

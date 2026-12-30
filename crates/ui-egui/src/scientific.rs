@@ -63,7 +63,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 enum RMessage {
     Availability(Result<String, String>),
     Started(&'static str),
-    ConsoleChunk(String),
+    ConsoleChunk(std::sync::Arc<std::sync::Mutex<String>>),
     ConsoleInputParsed(Result<crate::r_session::ParseState, String>),
     Execution(Result<crate::r_session::Execution, String>, bool, Option<SourceExecutionDefinitions>),
     SourceDefinitions(String, Result<Vec<(u64, usize, String)>, String>),
@@ -961,6 +961,10 @@ pub(crate) fn handle_shortcuts(app: &mut crate::VectorcraftApp, ctx: &egui::Cont
         return false;
     }
     poll_messages(app);
+    if app.scientific.cancel.is_some() && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        control_r_session(&mut app.scientific, false);
+        return true;
+    }
     let layout = ctx.data(|d| d.get_temp::<WorkspaceGeometry>(workspace_geometry_id())).unwrap_or_default();
     let focused = ctx.memory(|m| m.focused());
     if focused.is_some() && (focused == layout.divider_id || focused == layout.editor_divider_id) {
@@ -1395,14 +1399,17 @@ fn record_history(workspace: &mut Workspace, expression: &str) {
 const CONSOLE_MAX_BYTES: usize = 1024 * 1024;
 
 fn append_console_output(workspace: &mut Workspace, text: &str) {
-    workspace.console_output.push_str(text);
-    if workspace.console_output.len() > CONSOLE_MAX_BYTES + 64 * 1024 {
-        let remove_before = workspace.console_output.ceil_char_boundary(workspace.console_output.len().saturating_sub(CONSOLE_MAX_BYTES));
-        let boundary =
-            workspace.console_output.get(remove_before..).and_then(|tail| tail.find('\n')).map_or(remove_before, |n| remove_before + n + 1);
-        workspace.console_output.drain(..boundary);
-        if !workspace.console_output.starts_with("Info: Earlier console output was trimmed.\n") {
-            workspace.console_output.insert_str(0, "Info: Earlier console output was trimmed.\n");
+    append_transcript(&mut workspace.console_output, text);
+}
+
+fn append_transcript(output: &mut String, text: &str) {
+    output.push_str(text);
+    if output.len() > CONSOLE_MAX_BYTES + 64 * 1024 {
+        let remove_before = output.ceil_char_boundary(output.len().saturating_sub(CONSOLE_MAX_BYTES));
+        let boundary = output.get(remove_before..).and_then(|tail| tail.find('\n')).map_or(remove_before, |n| remove_before + n + 1);
+        output.drain(..boundary);
+        if !output.starts_with("Info: Earlier console output was trimmed.\n") {
+            output.insert_str(0, "Info: Earlier console output was trimmed.\n");
         }
     }
 }
@@ -1652,15 +1659,20 @@ pub(crate) fn cancel_rdata_import(workspace: &mut Workspace) {
 }
 
 fn request_data_page(workspace: &mut Workspace, name: String, start: usize) {
+    if workspace.running {
+        if let Some(tab) = workspace.viewer_tabs.iter_mut().find(|t| t.name == name && t.page.is_none()) {
+            tab.loading = false;
+            tab.error = Some("R is busy. Retry when the command finishes.".into());
+        }
+        workspace.r_status = "R is busy. Retry when the command finishes.".into();
+        return;
+    }
     if let Some(tab) = workspace.viewer_tabs.iter_mut().find(|t| t.name == name) {
         tab.loading = true;
         tab.error = None;
         tab.page_start = start;
     }
     workspace.viewer_start = start;
-    if workspace.running {
-        return;
-    }
     workspace.running = true;
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -2384,8 +2396,16 @@ fn execute_queued_command(workspace: &mut Workspace, command: QueuedRCommand) {
         let (result, definitions) = match session.lock().map_err(|error| format!("R session lock failed: {error}")) {
             Ok(mut session) => {
                 session.cancel = Some(cancel.clone());
+                // Only one wakeup can be outstanding for this command, even if the UI falls behind.
+                let pending = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
                 let result = session.execute_streaming(&code, &mut |chunk| {
-                    let _ = tx.send(RMessage::ConsoleChunk(chunk));
+                    let mut buffer = pending.lock().unwrap_or_else(|e| e.into_inner());
+                    let notify = buffer.is_empty();
+                    append_transcript(&mut buffer, &chunk);
+                    drop(buffer);
+                    if !notify || tx.send(RMessage::ConsoleChunk(pending.clone())).is_err() {
+                        return;
+                    }
                     if let Some(ctx) = &ctx {
                         ctx.request_repaint();
                     }
@@ -2453,7 +2473,7 @@ fn run_r_with_origin(workspace: &mut Workspace, code: String, refresh_linked: bo
 fn control_r_session(workspace: &mut Workspace, restart: bool) {
     if !restart && let Some(cancel) = &workspace.cancel {
         workspace.execution_queue.clear();
-        cancel.fetch_max(if cfg!(unix) { 1 } else { 2 }, std::sync::atomic::Ordering::Release);
+        cancel.fetch_max(1, std::sync::atomic::Ordering::Release);
         workspace.r_status = "Stopping R command...".into();
         return;
     }
@@ -2670,7 +2690,8 @@ fn poll_messages(app: &mut crate::VectorcraftApp) {
             Ok(RMessage::Started(label)) => {
                 app.scientific.r_status = format!("{label} running...");
             }
-            Ok(RMessage::ConsoleChunk(chunk)) => {
+            Ok(RMessage::ConsoleChunk(pending)) => {
+                let chunk = std::mem::take(&mut *pending.lock().unwrap_or_else(|e| e.into_inner()));
                 output_bytes += chunk.len();
                 append_console_output(&mut app.scientific, &chunk);
             }
@@ -2716,7 +2737,8 @@ fn poll_messages(app: &mut crate::VectorcraftApp) {
                 app.scientific.r_status = error;
             }
             Ok(RMessage::Execution(Ok(execution), refresh_linked, definitions)) => {
-                app.scientific.cancel = None;
+                let interrupted = app.scientific.cancel.take().is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire) == 1)
+                    && execution.error.as_deref() == Some("Interrupted by user");
                 app.scientific.running = false;
                 app.scientific.session_active = true;
                 app.scientific.completion_argument_cache.clear();
@@ -2746,9 +2768,10 @@ fn poll_messages(app: &mut crate::VectorcraftApp) {
                 }
                 if let Some(error) = &execution.error {
                     app.scientific.source_origins.retain(|name, _| app.scientific.objects.iter().any(|obj| &obj.variable == name));
-                    append_console_output(&mut app.scientific, &format!("Error: {error}\n"));
-                    app.scientific.r_status = format!("R command failed: {error}");
-                    app.scientific.console_error = true;
+                    let prefix = if interrupted { "Info" } else { "Error" };
+                    append_console_output(&mut app.scientific, &format!("{prefix}: {error}\n"));
+                    app.scientific.r_status = if interrupted { "R command interrupted".into() } else { format!("R command failed: {error}") };
+                    app.scientific.console_error = !interrupted;
                 } else {
                     app.scientific.console_error = false;
                     app.scientific.source_origins.retain(|name, _| app.scientific.objects.iter().any(|obj| &obj.variable == name));
@@ -2822,6 +2845,8 @@ fn poll_messages(app: &mut crate::VectorcraftApp) {
                     app.scientific.plots.clear();
                     app.scientific.source_origins.clear();
                     app.scientific.viewer = None;
+                    app.scientific.viewer_tabs.clear();
+                    app.scientific.active_viewer_tab = None;
                     app.scientific.execution_queue.clear();
                     app.scientific.pending_rdata_import = None;
                 }

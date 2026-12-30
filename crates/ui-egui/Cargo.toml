@@ -83,3 +83,6 @@ wat = { workspace = true }
 [build-dependencies]
 serde_json = { workspace = true }
 toml = "1"
+
+[target.'cfg(windows)'.dependencies]
+r-interrupt = { path = "../r-interrupt" }
