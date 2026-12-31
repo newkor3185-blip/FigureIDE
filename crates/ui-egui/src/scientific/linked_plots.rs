@@ -17,6 +17,7 @@ fn linked_panel_entries(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) {
         if panel_action(ui, "Update All", !app.scientific.running && !linked.is_empty(), false).clicked() {
             update_all_panels(app);
         }
+        super::panel_style::show(app, ui, !linked.is_empty());
         let enabled = !app.scientific.running && linked.len() >= 2;
         ui.add_enabled_ui(enabled, |ui| {
             ui.menu_button("Arrange", |ui| {
@@ -35,6 +36,14 @@ fn linked_panel_entries(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) {
     if linked.is_empty() {
         panel_caption(ui, "No linked plot panels in this document.");
         return;
+    }
+    if !app.scientific.session_active
+        && app.scientific.resolve_project_rdata_path().is_some()
+        && panel_action(ui, "Restore R workspace", !app.scientific.running, false)
+            .on_hover_text("Load the saved objects from this trusted project to reconnect plots")
+            .clicked()
+    {
+        super::restore_project_rdata_action(app);
     }
     let plot_names: Vec<_> = app.scientific.plots.iter().map(|plot| plot.variable.clone()).collect();
     let object_names: Vec<_> = app.scientific.objects.iter().map(|object| object.variable.clone()).collect();
@@ -187,6 +196,12 @@ pub(super) fn apply_rendered_plot(app: &mut crate::VectorcraftApp, rendered: Ren
                 children.iter().any(|child| matches!(&child.kind, vectorcraft_doc::NodeKind::PlacedDocument(p) if p.key.starts_with("rvs-svg-")))
             },
         );
+    // Updating a series of panels should not activate the inspector for each new selection.
+    let previous_selection = if matches!(action, PanelAction::Graph { .. }) && matches!(app.scientific.graph_view, super::graph_tab::View::Panels) {
+        app.session.active().map(|state| state.selection.objects.iter().map(|id| id.0).collect::<Vec<_>>())
+    } else {
+        None
+    };
     let generated_id = match if hybrid { import_hybrid_group(app, &svg, width_mm, height_mm) } else { import_svg_group(app, &svg) } {
         Ok(id) => id,
         Err(error) => {
@@ -272,6 +287,11 @@ pub(super) fn apply_rendered_plot(app: &mut crate::VectorcraftApp, rendered: Ren
         }
         PanelAction::Create { .. } => {}
     }
+    if let Some(ids) = previous_selection
+        && let Err(e) = app.run("select.set", serde_json::json!({"ids":ids}))
+    {
+        app.status(e);
+    }
 }
 
 fn apply_reflow(
@@ -313,6 +333,7 @@ fn apply_reflow(
         link.resize_mode = ResizeMode::Reflow;
         link.graph_style = panel.graph_style;
     }
+    app.scientific.panel_states.insert(panel_id, super::LinkedPanelState::Connected);
     app.scientific.observed_panel_sizes.insert((panel.document_uid, panel_id), (width_mm, height_mm));
     app.scientific.pending_mouse_resize.remove(&(panel.document_uid, panel_id));
     app.scientific.r_status = format!("Reflowed {variable} to {width_mm:.1} x {height_mm:.1} mm");
@@ -624,6 +645,15 @@ mod tests {
         assert_ne!(before, after);
         assert!((after[0].y0 - after[1].y0).abs() < 1e-6);
         assert!((after[0].x0 + after[1].x1 - 400.0).abs() < 1e-6);
+        app.run("edit.undo", json!({})).unwrap();
+        assert_eq!(positions(&app), before);
+        assert!(app.run("r.plots.style", json!({})).is_err(), "offline plots need R for axis styling");
+        let result = app.run("r.plots.style", json!({"fonts":false,"align":false,"label_size":15})).unwrap();
+        assert_eq!(result["panels"], 2);
+        let styled = positions(&app);
+        for (old, new) in before.iter().zip(&styled) {
+            assert!(new.height() > old.height());
+        }
         app.run("edit.undo", json!({})).unwrap();
         assert_eq!(positions(&app), before);
     }

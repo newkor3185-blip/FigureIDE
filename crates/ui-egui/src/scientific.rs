@@ -17,6 +17,7 @@ pub(crate) mod graph_tab;
 mod inspector;
 pub(crate) mod linked_plot_protection;
 mod linked_plots;
+mod panel_style;
 mod plot_history;
 mod plot_registry;
 pub(crate) mod project;
@@ -384,6 +385,7 @@ pub struct Workspace {
     environment_filter: String,
     selected_object: Option<String>,
     selected_plot: Option<String>,
+    panel_style: panel_style::Settings,
     keep_plot_list: bool,
     graph_view: graph_tab::View,
     graph_filter: String,
@@ -574,6 +576,7 @@ impl Workspace {
             environment_filter: String::new(),
             selected_object: None,
             selected_plot: None,
+            panel_style: Default::default(),
             keep_plot_list: false,
             graph_view: graph_tab::View::Plots,
             graph_filter: String::new(),
@@ -1171,6 +1174,7 @@ pub(crate) fn run_command(app: &mut crate::VectorcraftApp, id: &str, p: &serde_j
             source_active_script(&mut app.scientific);
             Ok(Value::Null)
         }
+        "r.plots.style" => panel_style::apply(app, p),
         "r.plots.arrange" => linked_plots::arrange(app, p.get("columns").and_then(Value::as_u64).unwrap_or(2)).map(|_| Value::Null),
         "r.plots.updateSelected" => {
             if app.scientific.running {
@@ -1301,6 +1305,7 @@ pub(crate) fn command_enabled(app: &crate::VectorcraftApp, id: &str) -> Option<b
         "r.script.close" => app.scientific.active_viewer_tab.is_some() || !app.scientific.scripts.is_empty(),
         "r.run" => app.scientific.active_viewer_tab.is_none() && app.scientific.execution_queue.len() < MAX_QUEUE_CAPACITY,
         "r.useScriptFolder" => script_folder(&app.scientific).is_ok(),
+        "r.plots.style" => !app.scientific.running && app.session.active().is_some_and(|doc| app.scientific.has_linked_panels(doc.uid)),
         "r.plots.arrange" => {
             !app.scientific.running
                 && app
@@ -3120,7 +3125,10 @@ fn poll_messages(app: &mut crate::VectorcraftApp) {
             Err(error) => {
                 app.scientific.console_error = true;
                 app.scientific.r_status = format!("Plot render failed; existing artwork was kept: {error}");
-                if let PanelAction::Refresh { panel_id, .. } | PanelAction::Relink { panel_id, .. } = &action {
+                if let PanelAction::Graph { panel_id, .. } = &action {
+                    append_console_output(&mut app.scientific, &format!("Graph {panel_id}: {error}\n"));
+                }
+                if let PanelAction::Refresh { panel_id, .. } | PanelAction::Relink { panel_id, .. } | PanelAction::Graph { panel_id, .. } = &action {
                     app.scientific.panel_states.insert(*panel_id, LinkedPanelState::Error);
                 }
             }

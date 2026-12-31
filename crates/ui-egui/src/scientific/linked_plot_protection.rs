@@ -167,6 +167,13 @@ fn supported_text_override(app: &VectorcraftApp, ids: &[NodeId]) -> bool {
         && ids.iter().all(|id| {
             let Some(node) = state.doc.node(*id) else { return false };
             let Some(panel) = linked_ancestor(&state.doc, *id).and_then(|panel| state.doc.node(panel)) else { return false };
+            // The panel letter lives beside the generated group. R refreshes never replace it.
+            if node.name.as_deref() == Some("RVS_LABEL")
+                && matches!(node.kind, vectorcraft_doc::NodeKind::Text(_))
+                && panel.children().is_some_and(|children| children.iter().any(|child| child.id == *id))
+            {
+                return true;
+            }
             let Some(generated) = panel.children().and_then(|children| children.iter().find(|child| child.name.as_deref() == Some("RVS_GENERATED")))
             else {
                 return false;

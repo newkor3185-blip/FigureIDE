@@ -218,7 +218,7 @@ repeat {
       text_prefixes <- c("plot.title", "plot.subtitle", "plot.caption", "axis.title.x", "axis.title.y", "axis.text.x", "axis.text.y", "legend.title", "legend.text", "strip.text")
       allowed_graph_extra <- c(
         as.vector(outer(text_prefixes, c("family", "face", "colour", "angle", "hjust", "vjust"), paste, sep = ".")),
-        "plot.subtitle.size", "plot.caption.size", "strip.text.size",
+        "inset.left", "inset.bottom", "plot.subtitle.size", "plot.caption.size", "strip.text.size",
         "plot.subtitle.visible", "plot.caption.visible", "strip.text.visible",
         "axis.line.x.colour", "axis.line.y.colour",
         "axis.ticks.x.visible", "axis.ticks.y.visible", "axis.ticks.x.colour", "axis.ticks.y.colour",
@@ -417,7 +417,34 @@ repeat {
           unsupported <- setdiff(names(style), names(formals(ggplot2::theme)))
           if (length(unsupported) > 0L) stop(sprintf("Installed ggplot2 does not support Graph setting(s): %s", paste(unsupported, collapse = ", ")))
           if (length(style) > 0L) plot_object <- plot_object + do.call(ggplot2::theme, style)
-          base::print(plot_object)
+          left <- extra_number("inset.left", 0, 200)
+          bottom <- extra_number("inset.bottom", 0, 200)
+          if (is.null(left) && is.null(bottom)) {
+            base::print(plot_object)
+          } else {
+            # Align the data region, keeping plot titles anchored at the original margin.
+            g <- ggplot2::ggplotGrob(plot_object)
+            panels <- g$layout[grepl("^panel($|-)", g$layout$name), , drop = FALSE]
+            if (!nrow(panels) || isTRUE(g$respect)) stop("Axis alignment needs a flexible ggplot panel")
+            x <- min(panels$l)
+            y <- max(panels$b)
+            if (x <= 2 || y >= length(g$heights)) stop("Unsupported panel layout")
+            mm_x <- function(u) grid::convertWidth(sum(u), "mm", valueOnly = TRUE)
+            mm_y <- function(u) grid::convertHeight(sum(u), "mm", valueOnly = TRUE)
+            dx <- left - mm_x(g$widths[seq_len(x - 1L)])
+            dy <- bottom - mm_y(g$heights[seq.int(y + 1L, length(g$heights))])
+            if (dx < -0.01 || dy < -0.01) stop(sprintf("Increase offsets to at least %.1f mm left and %.1f mm bottom", ceiling((left-dx)*10)/10, ceiling((bottom-dy)*10)/10))
+            if (mm_x(g$widths) + dx >= width_mm || mm_y(g$heights) + dy >= height_mm) stop("Enlarge the plot or reduce axis offsets")
+            # ggplot2 can insert a zero-width spacer before plot-aligned titles.
+            # Expand their first column, not the spacer outside their span.
+            anchor <- min(c(x - 1L, g$layout$l[g$layout$name %in% c("title", "subtitle")]))
+            anchor <- max(2L, min(3L, anchor))
+            g$widths[anchor] <- g$widths[anchor] + grid::unit(max(0, dx), "mm")
+            last <- length(g$heights)
+            g$heights[last] <- g$heights[last] + grid::unit(max(0, dy), "mm")
+            grid::grid.newpage()
+            grid::grid.draw(g)
+          }
         }
         else {
           grid::grid.newpage()
@@ -2141,6 +2168,11 @@ mod tests {
             GraphStyle { legend_position: Some(LegendPosition::Left), plot_title_pt: Some(18.0), axis_x_line_mm: Some(1.2), ..Default::default() };
         let none = GraphStyle { legend_position: Some(LegendPosition::None), plot_title_pt: Some(9.0), ..Default::default() };
         let base = session.render_plot_svg_with_graph_style("graph_plot", 70.0, 50.0, true, &GraphStyle::default()).unwrap().0;
+        let aligned = GraphStyle { axis_insets_mm: Some([18., 14.]), legend_position: Some(LegendPosition::None), ..Default::default() };
+        let aligned_svg = session.render_plot_svg_with_graph_style("graph_plot", 70., 50., true, &aligned).unwrap().0;
+        assert_ne!(base, aligned_svg);
+        let too_small = GraphStyle { axis_insets_mm: Some([1., 1.]), ..Default::default() };
+        assert!(session.render_plot_svg_with_graph_style("graph_plot", 70., 50., true, &too_small).is_err());
         let thicker_axis = session
             .render_plot_svg_with_graph_style("graph_plot", 70.0, 50.0, true, &GraphStyle { axis_x_line_mm: Some(1.2), ..Default::default() })
             .unwrap()
