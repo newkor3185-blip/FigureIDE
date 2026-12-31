@@ -384,6 +384,7 @@ pub struct Workspace {
     environment_filter: String,
     selected_object: Option<String>,
     selected_plot: Option<String>,
+    keep_plot_list: bool,
     graph_view: graph_tab::View,
     graph_filter: String,
     last_selected_linked_panel: Option<(u64, u64)>,
@@ -573,6 +574,7 @@ impl Workspace {
             environment_filter: String::new(),
             selected_object: None,
             selected_plot: None,
+            keep_plot_list: false,
             graph_view: graph_tab::View::Plots,
             graph_filter: String::new(),
             last_selected_linked_panel: None,
@@ -1169,6 +1171,7 @@ pub(crate) fn run_command(app: &mut crate::VectorcraftApp, id: &str, p: &serde_j
             source_active_script(&mut app.scientific);
             Ok(Value::Null)
         }
+        "r.plots.arrange" => linked_plots::arrange(app, p.get("columns").and_then(Value::as_u64).unwrap_or(2)).map(|_| Value::Null),
         "r.plots.updateSelected" => {
             if app.scientific.running {
                 return Some(Err("R is already running".into()));
@@ -1298,6 +1301,13 @@ pub(crate) fn command_enabled(app: &crate::VectorcraftApp, id: &str) -> Option<b
         "r.script.close" => app.scientific.active_viewer_tab.is_some() || !app.scientific.scripts.is_empty(),
         "r.run" => app.scientific.active_viewer_tab.is_none() && app.scientific.execution_queue.len() < MAX_QUEUE_CAPACITY,
         "r.useScriptFolder" => script_folder(&app.scientific).is_ok(),
+        "r.plots.arrange" => {
+            !app.scientific.running
+                && app
+                    .session
+                    .active()
+                    .is_some_and(|doc| app.scientific.linked_panels.iter().filter(|panel| panel.document_uid == doc.uid).count() >= 2)
+        }
         "r.source" => app.scientific.active_viewer_tab.is_none() && !app.scientific.running,
         "r.plots.updateSelected" | "r.plots.updateAll" | "r.session.restart" | "r.environment.importRData" => !app.scientific.running,
         "r.environment.resolveImport" => !app.scientific.running && app.scientific.pending_rdata_import.is_some(),

@@ -29,6 +29,8 @@ fn show_plot_registry_entries(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui
     if plots.is_empty() {
         panel_caption(ui, "No matching plots.");
     }
+    ui.checkbox(&mut app.scientific.keep_plot_list, "Keep list open")
+        .on_hover_text("Stay in Plots after adding a graph so you can add several in a row.");
     for plot in plots {
         let instances =
             app.scientific.linked_panels.iter().filter(|panel| panel.document_uid == document_uid && panel.r_variable == plot.variable).count();

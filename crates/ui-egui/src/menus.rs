@@ -1312,6 +1312,7 @@ pub const UI_COMMANDS: &[(&str, &str, &str, &str)] = &[
     ("r.run", "Run Selection or Expression", "Cmd+Enter", "{} run the selected R code or the expression at the cursor"),
     ("r.useScriptFolder", "Use Script Folder", "", "{} set the R working directory to the active script folder"),
     ("r.source", "Source Active Script", "Cmd+Shift+Enter", "{} run the active R script and refresh linked plot panels"),
+    ("r.plots.arrange", "Arrange Linked Panels", "", "{columns?:1..8} center linked plots on the active artboard in a grid (default 2 columns)"),
     ("r.plots.updateSelected", "Update Selected Panel", "", "{} re-render the selected R-linked plot panel from R"),
     ("r.plots.updateAll", "Update All Panels", "", "{} re-render all R-linked plot panels in the active document"),
     ("r.session.restart", "Restart R", "", "{} restart the R session"),
