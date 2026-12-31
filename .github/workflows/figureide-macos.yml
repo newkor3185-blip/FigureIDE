@@ -44,7 +44,7 @@ jobs:
       matrix:
         include:
           - name: Apple Silicon (arm64)
-            runner: macos-15
+            runner: macos-26
             target: aarch64-apple-darwin
             architecture: arm64
             artifact: AppleSilicon
@@ -102,16 +102,21 @@ jobs:
           targets: ${{ matrix.target }}
           components: clippy, rustfmt
 
+      # Homebrew can spend the entire Intel job compiling GCC for R.
+      - name: Install native R binary
+        uses: r-lib/actions/setup-r@1e03434f9fdf4224c0fdecbfa86c12cc9505979a # v2
+        with:
+          install-macos-utils: 'false'
+
       - name: Initialize R package library
         run: |
           echo "R_LIBS_USER=$RUNNER_TEMP/R-library" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/R-library"
 
-      - name: Install R and plotting packages
+      - name: Install plotting packages
         run: |
-          brew list --versions r >/dev/null 2>&1 || brew install --quiet r
           mkdir -p "$R_LIBS_USER"
-          Rscript -e 'install.packages(c("ggplot2", "svglite", "systemfonts"), lib=Sys.getenv("R_LIBS_USER"), repos="https://cloud.r-project.org")'
+          Rscript -e 'install.packages(c("ggplot2", "svglite", "systemfonts"), lib=Sys.getenv("R_LIBS_USER"), type="binary", repos="https://cloud.r-project.org")'
           R_LIBS_USER="$R_LIBS_USER" Rscript -e 'stopifnot(requireNamespace("ggplot2", quietly=TRUE), requireNamespace("svglite", quietly=TRUE), requireNamespace("systemfonts", quietly=TRUE)); cat(R.version.string, "\n")'
           R_LIBS_USER="$R_LIBS_USER" Rscript -e 'svg <- tempfile(fileext=".svg"); svglite::svglite(svg, width=7, height=5); print(ggplot2::ggplot(iris, ggplot2::aes(Sepal.Length, Sepal.Width, colour=Species)) + ggplot2::geom_point()); grDevices::dev.off(); text <- paste(readLines(svg), collapse="\n"); stopifnot(grepl("<svg", text, fixed=TRUE), nchar(text) > 200); unlink(svg)'
 
