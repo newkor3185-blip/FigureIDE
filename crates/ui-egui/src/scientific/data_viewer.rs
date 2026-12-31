@@ -186,7 +186,7 @@ pub(crate) fn show_data_viewer_tab(workspace: &mut Workspace, ui: &mut Ui, heigh
                                 " ▼"
                             };
                             let button = egui::Button::new(RichText::new(format!("{col_name}{marker} <{ty}>")).strong()).frame(false).truncate();
-                            if ui.put(rect, button).on_hover_text(format!("Click to sort by {col_name}")).clicked() {
+                            if ui.put(rect, button).on_hover_text(format!("Click to sort this page by {col_name}")).clicked() {
                                 toggle_sort = index;
                             }
                         } else {
@@ -199,8 +199,17 @@ pub(crate) fn show_data_viewer_tab(workspace: &mut Workspace, ui: &mut Ui, heigh
                             ui.painter().rect_filled(rect, 0.0, t.panel);
                         }
                         let value = index.map_or_else(|| (tab.page_start + offset + 1).to_string(), |i| row.get(i).cloned().unwrap_or_default());
-                        let text = if value == "NA" { RichText::new(value).italics().color(t.text_dim) } else { RichText::new(value).color(t.text) };
-                        ui.put(rect, egui::Label::new(text).truncate());
+                        let text = if value == "NA" {
+                            RichText::new(value.as_str()).italics().color(t.text_dim)
+                        } else {
+                            RichText::new(value.as_str()).color(t.text)
+                        };
+                        ui.put(rect, egui::Label::new(text).truncate()).context_menu(|ui| {
+                            if ui.button("Copy value").clicked() {
+                                ui.ctx().copy_text(value);
+                                ui.close();
+                            }
+                        });
                     }
                 }
                 if visible_rows.is_empty() {

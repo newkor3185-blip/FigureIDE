@@ -59,5 +59,7 @@ pub(super) fn workspace_status(workspace: &Workspace, _ui: &egui::Ui) -> (&'stat
 
 pub(super) fn show_status_indicator(app: &crate::VectorcraftApp, ui: &mut egui::Ui) -> egui::Response {
     let (status, color) = workspace_status(&app.scientific, ui);
-    ui.label(egui::RichText::new(format!("● {status}")).color(color)).on_hover_text(&app.scientific.r_status)
+    // Keep the status together when a wrapped toolbar moves it to the next row.
+    ui.add(egui::Label::new(egui::RichText::new(format!("● {status}")).color(color)).wrap_mode(egui::TextWrapMode::Extend))
+        .on_hover_text(&app.scientific.r_status)
 }

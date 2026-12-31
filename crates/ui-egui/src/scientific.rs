@@ -1144,6 +1144,17 @@ pub(crate) fn run_command(app: &mut crate::VectorcraftApp, id: &str, p: &serde_j
             run_selection_or_current_expression(&mut app.scientific);
             Ok(Value::Null)
         }
+        "r.useScriptFolder" => {
+            let folder = script_folder(&app.scientific);
+            match folder.and_then(|path| serde_json::to_string(&path).map_err(|e| e.to_string())) {
+                Ok(path) => {
+                    app.scientific.enabled = true;
+                    run_r(&mut app.scientific, format!("base::setwd({path})"), false);
+                    Ok(Value::Null)
+                }
+                Err(e) => Err(e),
+            }
+        }
         "r.source" => {
             if app.scientific.active_viewer_tab.is_some() {
                 return Some(Ok(Value::Null));
@@ -1286,6 +1297,7 @@ pub(crate) fn command_enabled(app: &crate::VectorcraftApp, id: &str) -> Option<b
         "r.script.save" | "r.script.saveAs" => app.scientific.active_viewer_tab.is_none() && !app.scientific.scripts.is_empty(),
         "r.script.close" => app.scientific.active_viewer_tab.is_some() || !app.scientific.scripts.is_empty(),
         "r.run" => app.scientific.active_viewer_tab.is_none() && app.scientific.execution_queue.len() < MAX_QUEUE_CAPACITY,
+        "r.useScriptFolder" => script_folder(&app.scientific).is_ok(),
         "r.source" => app.scientific.active_viewer_tab.is_none() && !app.scientific.running,
         "r.plots.updateSelected" | "r.plots.updateAll" | "r.session.restart" | "r.environment.importRData" => !app.scientific.running,
         "r.environment.resolveImport" => !app.scientific.running && app.scientific.pending_rdata_import.is_some(),
@@ -1819,6 +1831,19 @@ fn open_script_path(app: &mut crate::VectorcraftApp, path: &str) {
     }
 }
 
+fn script_folder(workspace: &Workspace) -> Result<std::path::PathBuf, String> {
+    if workspace.running || !workspace.execution_queue.is_empty() {
+        return Err("Wait for R to finish".into());
+    }
+    let path = workspace
+        .active_script()
+        .and_then(|doc| doc.path.as_deref())
+        .filter(|_| workspace.active_viewer_tab.is_none())
+        .ok_or("Save the script first")?;
+    let absolute = std::path::absolute(path).map_err(|e| e.to_string())?;
+    absolute.parent().map(std::path::Path::to_owned).ok_or_else(|| "No script folder".into())
+}
+
 fn install_script_document(app: &mut crate::VectorcraftApp, path: &str, bytes: Vec<u8>, script: String, format: ScriptFormat) {
     log_script_import_diagnostics(path, &bytes, &script, format);
     if let Some(existing) = app.scientific.scripts.iter().find(|open| open.path.as_deref().is_some_and(|open_path| same_script_path(open_path, path)))
@@ -1835,6 +1860,8 @@ fn install_script_document(app: &mut crate::VectorcraftApp, path: &str, bytes: V
         document.path = Some(path.to_owned());
         document.saved_bytes = Some(bytes);
         document.source_format = format;
+        document.pending_cursor_index = Some(0);
+        document.pending_reveal_index = Some(0);
     }
     app.scientific.r_status = format!("Opened {path}");
 }
@@ -3444,6 +3471,17 @@ mod tests {
     }
 
     #[test]
+    fn script_folder_requires_a_saved_idle_script() {
+        let mut app = crate::VectorcraftApp::new(vectorcraft_engine::Session::new(), Default::default());
+        app.scientific.new_script();
+        assert!(super::script_folder(&app.scientific).is_err());
+        app.scientific.active_script_mut().unwrap().path = Some("my files/test.R".into());
+        assert_eq!(super::script_folder(&app.scientific).unwrap(), std::env::current_dir().unwrap().join("my files"));
+        app.scientific.running = true;
+        assert!(super::script_folder(&app.scientific).is_err());
+    }
+
+    #[test]
     fn opening_a_duplicate_path_activates_the_existing_script_instead_of_adding_a_tab() {
         let mut app = crate::VectorcraftApp::new(vectorcraft_engine::Session::new(), Default::default());
         let contents = std::sync::Arc::new(std::sync::Mutex::new(b"data <- 42\n".to_vec()));
@@ -3453,12 +3491,15 @@ mod tests {
         open_script_path(&mut app, path);
         assert_eq!(app.scientific.scripts.len(), 2);
         let opened_id = app.scientific.active_script_id;
+        assert_eq!(app.scientific.active_script_mut().unwrap().pending_cursor_index.take(), Some(0));
+        assert_eq!(app.scientific.active_script_mut().unwrap().pending_reveal_index.take(), Some(0));
         assert_eq!(app.scientific.active_script().map(|script| script.text.as_str()), Some("data <- 42\n"));
         app.scientific.new_script();
         let duplicate_path = if cfg!(windows) { "c:/VECTORCRAFT-TEST-PATH/analysis.r" } else { "C:/vectorcraft-test-path/analysis.R" };
         open_script_path(&mut app, duplicate_path);
         assert_eq!(app.scientific.scripts.len(), 3);
         assert_eq!(app.scientific.active_script_id, opened_id);
+        assert_eq!(app.scientific.active_script().unwrap().pending_cursor_index, None);
         let duplicate_path = path.replace('\\', "/");
         open_script_path(&mut app, &duplicate_path);
         assert_eq!(app.scientific.scripts.len(), 3);

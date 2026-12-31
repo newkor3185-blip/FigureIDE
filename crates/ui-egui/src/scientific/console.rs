@@ -78,11 +78,17 @@ fn show_console_contents(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) {
                         let visible_lines = app.scientific.console_output.split_terminator('\n').skip(first).take(last.saturating_sub(first));
                         for line in visible_lines {
                             let color = console_line_color(line, ui.visuals());
-                            ui.add(
+                            let response = ui.add(
                                 egui::Label::new(egui::RichText::new(line).monospace().color(color))
                                     .wrap_mode(egui::TextWrapMode::Extend)
                                     .selectable(true),
                             );
+                            if response.rect.width() > ui.clip_rect().width() {
+                                response.on_hover_ui(|ui| {
+                                    ui.set_max_width(480.0);
+                                    ui.add(egui::Label::new(egui::RichText::new(line).monospace()).wrap());
+                                });
+                            }
                         }
                     });
                     let input_rect = egui::Rect::from_min_size(egui::pos2(origin.x, origin.y + output_height), egui::vec2(input_width, input_height));

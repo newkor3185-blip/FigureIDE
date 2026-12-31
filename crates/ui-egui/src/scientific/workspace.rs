@@ -263,6 +263,26 @@ pub(super) fn source_toolbar(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui)
                 .add_enabled(super::command_enabled(app, "r.run") == Some(true), run)
                 .on_hover_text("Run selection or current expression (Ctrl+Enter)");
             let source = ui.add_enabled(!app.scientific.running, egui::Button::new("Source all")).on_hover_text("Run the entire active script");
+            let folder = ui.button("Folder").on_hover_text("R working directory");
+            egui::Popup::menu(&folder).show(|ui| {
+                ui.set_width(270.0);
+                ui.vertical(|ui| {
+                    ui.strong("R working directory");
+                    ui.label(app.scientific.working_directory.as_deref().map_or_else(|| "Unknown".to_owned(), |p| p.display().to_string()));
+                    ui.separator();
+                    let target = super::script_folder(&app.scientific);
+                    ui.label(match &target {
+                        Ok(path) => path.display().to_string(),
+                        Err(reason) => reason.clone(),
+                    });
+                    if ui.add_enabled(target.is_ok(), egui::Button::new("Use script folder")).clicked() {
+                        if let Err(error) = app.run("r.useScriptFolder", serde_json::json!({})) {
+                            app.status(error);
+                        }
+                        ui.close();
+                    }
+                });
+            });
             if let Some(command) = run.clicked().then_some("r.run").or(source.clicked().then_some("r.source"))
                 && let Err(error) = app.run(command, serde_json::json!({}))
             {

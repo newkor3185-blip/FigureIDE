@@ -1310,6 +1310,7 @@ pub const UI_COMMANDS: &[(&str, &str, &str, &str)] = &[
     ("r.script.saveAs", "Save R Script As…", "", "{id?} save the active R script to a chosen file"),
     ("r.script.close", "Close R Script", "", "{id?} close the active R script tab"),
     ("r.run", "Run Selection or Expression", "Cmd+Enter", "{} run the selected R code or the expression at the cursor"),
+    ("r.useScriptFolder", "Use Script Folder", "", "{} set the R working directory to the active script folder"),
     ("r.source", "Source Active Script", "Cmd+Shift+Enter", "{} run the active R script and refresh linked plot panels"),
     ("r.plots.updateSelected", "Update Selected Panel", "", "{} re-render the selected R-linked plot panel from R"),
     ("r.plots.updateAll", "Update All Panels", "", "{} re-render all R-linked plot panels in the active document"),
@@ -3395,6 +3396,7 @@ pub fn menu_tree_named(english_names: bool) -> Vec<(&'static str, Vec<Item>)> {
             vec![
                 c("Run Selection or Expression", "r.run"),
                 c("Source Active Script", "r.source"),
+                c("Use Script Folder", "r.useScriptFolder"),
                 Sep,
                 c("Update Selected Panel", "r.plots.updateSelected"),
                 c("Update All Panels", "r.plots.updateAll"),
