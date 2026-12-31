@@ -326,7 +326,12 @@ jobs:
           fi
           for asset in "${assets[@]}"; do
             asset_name="$(basename "$asset")"
-            expected_sha="$(awk -v name="$asset_name" '$2 == name { print $1 }' release-artifacts/SHA256SUMS)"
+            # The manifest lists only the four archives. Hash its own bytes directly.
+            if [[ "$asset_name" == SHA256SUMS ]]; then
+              expected_sha="$(sha256sum "$asset" | awk '{print $1}')"
+            else
+              expected_sha="$(awk -v name="$asset_name" '$2 == name { print $1 }' release-artifacts/SHA256SUMS)"
+            fi
             asset_json="$(jq --arg name "$asset_name" '.assets[] | select(.name == $name)' <<<"$release_json")"
             if [[ -z "$expected_sha" || -z "$asset_json" || \
                   "$(jq -r '.state' <<<"$asset_json")" != uploaded || \
