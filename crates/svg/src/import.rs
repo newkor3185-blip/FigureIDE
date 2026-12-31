@@ -122,29 +122,6 @@ fn cairo_source_over<'s>(svg: &'s str, xml: &roxmltree::Document<'_>) -> Cow<'s,
     Cow::Owned(result)
 }
 
-#[cfg(test)]
-mod cairo_tests {
-    use super::cairo_source_over;
-
-    #[test]
-    fn exact_cairo_source_over_keeps_editable_colors_and_leaves_plain_black_alone() {
-        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50"><defs>
-<filter id="filter-0"><feImage href="#compositing-group-1" result="source"/><feImage href="#compositing-group-2" result="destination"/>
-<feComposite in="source" in2="destination" operator="arithmetic" k1="0" k2="1" k3="1" k4="0"/></filter>
-<g id="compositing-group-1"><circle cx="30" cy="25" r="6" fill="blue"/></g>
-<g id="compositing-group-2"><circle cx="70" cy="25" r="6" fill="red"/></g></defs>
-<g filter="url(#filter-0)"><rect width="100" height="50" fill="black"/></g></svg>"##;
-        let xml = super::parse(svg).unwrap();
-        let normalized = cairo_source_over(svg, &xml);
-        assert!(normalized.contains("#compositing-group-1") && normalized.contains("#compositing-group-2"));
-        let doc = crate::import(svg).unwrap();
-        let exported = crate::export_full(&doc, &crate::ExportOptions::default(), None).svg;
-        assert!(exported.contains("#0000ff") && exported.contains("#ff0000"), "{exported}");
-        let plain = "<svg><rect fill='black'/></svg>";
-        assert_eq!(cairo_source_over(plain, &super::parse(plain).unwrap()), plain);
-    }
-}
-
 /// The document SVG text `svg` holds, read with `opts`, and the warnings about what it couldn't keep.
 pub(crate) fn import(svg: &str, opts: &ImportOptions) -> Result<(Document, Vec<String>), SvgError> {
     // Before anything reads the tree: the XML reader, usvg, and what is made of its tree, all by
@@ -1695,5 +1672,28 @@ impl Importer {
         let art = self.group_node(tree.root(), acc);
         (self.links, self.hidden, self.uses, self.labels, self.non_scaling, self.data, self.events) = outer;
         art
+    }
+}
+
+#[cfg(test)]
+mod cairo_tests {
+    use super::cairo_source_over;
+
+    #[test]
+    fn exact_cairo_source_over_keeps_editable_colors_and_leaves_plain_black_alone() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50"><defs>
+<filter id="filter-0"><feImage href="#compositing-group-1" result="source"/><feImage href="#compositing-group-2" result="destination"/>
+<feComposite in="source" in2="destination" operator="arithmetic" k1="0" k2="1" k3="1" k4="0"/></filter>
+<g id="compositing-group-1"><circle cx="30" cy="25" r="6" fill="blue"/></g>
+<g id="compositing-group-2"><circle cx="70" cy="25" r="6" fill="red"/></g></defs>
+<g filter="url(#filter-0)"><rect width="100" height="50" fill="black"/></g></svg>"##;
+        let xml = super::parse(svg).unwrap();
+        let normalized = cairo_source_over(svg, &xml);
+        assert!(normalized.contains("#compositing-group-1") && normalized.contains("#compositing-group-2"));
+        let doc = crate::import(svg).unwrap();
+        let exported = crate::export_full(&doc, &crate::ExportOptions::default(), None).svg;
+        assert!(exported.contains("#0000ff") && exported.contains("#ff0000"), "{exported}");
+        let plain = "<svg><rect fill='black'/></svg>";
+        assert_eq!(cairo_source_over(plain, &super::parse(plain).unwrap()), plain);
     }
 }
