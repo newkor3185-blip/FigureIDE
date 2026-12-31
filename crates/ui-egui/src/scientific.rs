@@ -62,7 +62,6 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 
 enum RMessage {
     Availability(Result<String, String>),
-    Started(&'static str),
     ConsoleChunk(std::sync::Arc<std::sync::Mutex<String>>),
     ConsoleInputParsed(Result<crate::r_session::ParseState, String>),
     Execution(Result<crate::r_session::Execution, String>, bool, Option<SourceExecutionDefinitions>),
@@ -2370,7 +2369,7 @@ fn execute_queued_command(workspace: &mut Workspace, command: QueuedRCommand) {
     append_console_code(workspace, &command.code);
     workspace.console_error = false;
     workspace.running = true;
-    workspace.r_status = "R command queued...".into();
+    workspace.r_status = "R command running...".into();
     #[cfg(not(target_arch = "wasm32"))]
     let tx = workspace._tx.clone();
     #[cfg(not(target_arch = "wasm32"))]
@@ -2396,10 +2395,6 @@ fn execute_queued_command(workspace: &mut Workspace, command: QueuedRCommand) {
 
     #[cfg(not(target_arch = "wasm32"))]
     if let Err(error) = std::thread::Builder::new().name("r-execution".into()).spawn(move || {
-        let _ = tx.send(RMessage::Started("R command"));
-        if let Some(ctx) = &ctx {
-            ctx.request_repaint();
-        }
         let (result, definitions) = match session.lock().map_err(|error| format!("R session lock failed: {error}")) {
             Ok(mut session) => {
                 session.cancel = Some(cancel.clone());
@@ -2420,8 +2415,8 @@ fn execute_queued_command(workspace: &mut Workspace, command: QueuedRCommand) {
                 let completed = result.as_ref().is_ok_and(|execution| execution.error.is_none());
                 let definitions = if completed && cancel.load(std::sync::atomic::Ordering::Acquire) == 0 {
                     script_id.and_then(|id| {
-                        std::thread::sleep(std::time::Duration::from_millis(5));
-                        let defs = session.assignment_definitions(&code).ok()?;
+                        // A plain expression has no source assignment to record.
+                        let defs = if code.contains(['<', '>', '=']) { session.assignment_definitions(&code).ok()? } else { Vec::new() };
                         let base_line = start_line.unwrap_or(0);
                         let mapped = defs.into_iter().map(|(name, rel)| (name, base_line.saturating_add(rel))).collect();
                         source_revision.map(|rev| (id, mapped, rev))
@@ -2694,9 +2689,6 @@ fn poll_messages(app: &mut crate::VectorcraftApp) {
             break;
         }
         match app.scientific._rx.try_recv() {
-            Ok(RMessage::Started(label)) => {
-                app.scientific.r_status = format!("{label} running...");
-            }
             Ok(RMessage::ConsoleChunk(pending)) => {
                 let chunk = std::mem::take(&mut *pending.lock().unwrap_or_else(|e| e.into_inner()));
                 output_bytes += chunk.len();

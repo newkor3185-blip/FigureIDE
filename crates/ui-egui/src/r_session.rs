@@ -140,18 +140,21 @@ request_path <- args[[1L]]
 response_path <- args[[2L]]
 suspendInterrupts({
 repeat {
+  # Only one request is in flight. Close the connection before evaluating
+  # user code so closeAllConnections() cannot break the next request.
+  wake <- file("stdin", open = "r")
+  request <- readLines(wake, n = 1L, warn = FALSE)
+  close(wake)
+  if (!length(request)) break
   # Consume late signals outside the next command's interrupt handler.
   tryCatch(allowInterrupts(Sys.sleep(0)), interrupt = function(e) NULL)
-  if (!file.exists(request_path)) {
-    Sys.sleep(0.01)
-    next
+  if (identical(request, "FILE")) {
+    request <- readLines(request_path, n = 1L, warn = FALSE)
+    unlink(request_path)
   }
-  request <- readLines(request_path, n = 1L, warn = FALSE)
-  unlink(request_path)
   if (length(request) == 0L) next
   fields <- strsplit(request, "\t", fixed = TRUE)[[1L]]
   if (length(fields) != 3L) next
-  if (fields[[2L]] == "STOP") break
   request_id <- fields[[1L]]
   mode <- fields[[2L]]
   payload <- if (fields[[3L]] == "-") "" else decode_hex(fields[[3L]])
@@ -428,6 +431,8 @@ repeat {
     } else if (mode == "CLEAR") {
       rm(list = ls(envir = .GlobalEnv, all.names = TRUE), envir = .GlobalEnv)
     } else if (mode == "DATA") {
+      # Release the source object and temporary page as soon as encoding finishes.
+      local({
       parts <- strsplit(payload, "\t", fixed = TRUE)[[1L]]
       if (length(parts) != 3L) stop("Invalid data page request")
       object_name <- parts[[1L]]
@@ -436,6 +441,14 @@ repeat {
       if (is.na(start) || is.na(page_size) || start < 0L || page_size < 1L || page_size > 200L) stop("Invalid data page range")
       if (!exists(object_name, envir = .GlobalEnv, inherits = FALSE)) stop(sprintf("Object '%s' not found in R environment", object_name))
       object <- get(object_name, envir = .GlobalEnv, inherits = FALSE)
+      if (inherits(object, "SingleCellExperiment")) {
+        if (!length(SummarizedExperiment::assays(object, withDimnames = FALSE)))
+          stop("SingleCellExperiment has no assay to preview")
+        object <- SummarizedExperiment::assay(object, 1L)
+        if (!is.matrix(object) && !inherits(object, "sparseMatrix"))
+          stop("Select a matrix or sparse matrix assay in R to preview this object.")
+        if (as.double(ncol(object)) * page_size > 1e6) stop("Assay page too wide. Select fewer columns in R.")
+      }
       original_total <- NULL
       sparse <- inherits(object, "sparseMatrix")
       if (sparse || is.matrix(object) || is.factor(object) || (is.vector(object) && !is.list(object))) {
@@ -496,6 +509,7 @@ repeat {
       }, character(1L))
       }
       cat(paste(c(paste("DATA", if (is.null(original_total)) total else original_total, column_line, sep = "|"), encoded_rows), collapse = "\n"))
+      })
     } else if (mode == "EXPR") {
       parts <- strsplit(payload, "\n", fixed = TRUE)[[1L]]
       cursor_line <- suppressWarnings(as.integer(parts[[1L]]))
@@ -699,6 +713,10 @@ repeat {
   # on every workspace object while parsing or completing code.
   needs_objects <- execution_mode || mode %in% c("REMOVE", "CLEAR", "RENDER", "APPLY_RDATA", "INSPECT")
   object_names <- if (needs_objects) ls(envir = .GlobalEnv, all.names = TRUE) else character()
+  if (needs_objects) {
+    expired <- setdiff(ls(metadata_size_cache, all.names = TRUE), object_names)
+    if (length(expired)) rm(list = expired, envir = metadata_size_cache)
+  }
   object_metadata <- paste(vapply(object_names, function(name) {
     fields <- tryCatch({
       if (bindingIsActive(name, .GlobalEnv)) {
@@ -876,7 +894,7 @@ impl RSession {
         }
         #[cfg(not(windows))]
         command.arg("--vanilla").arg("--slave").arg(&bridge_path);
-        command.arg(&request_path).arg(&response_path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::from(stderr));
+        command.arg(&request_path).arg(&response_path).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::from(stderr));
         let child = command.spawn().map_err(|error| {
             let _ = std::fs::remove_dir_all(&session_dir);
             format!("Could not start {}: {error}", executable.display())
@@ -1150,9 +1168,20 @@ impl RSession {
         if execution_mode {
             let _ = std::fs::remove_file(&process.console_path);
         }
-        let temporary_request = process.request_path.with_extension("pending");
-        std::fs::write(&temporary_request, request).map_err(|error| format!("Could not stage R request: {error}"))?;
-        std::fs::rename(&temporary_request, &process.request_path).map_err(|error| format!("Could not send request to R: {error}"))?;
+        // Short requests are ASCII with hex-encoded payloads and fit in one pipe
+        // write. Keep large submissions out of the pipe so cancellation can proceed.
+        let message = if request.len() < 2048 {
+            request
+        } else {
+            let temporary_request = process.request_path.with_extension("pending");
+            std::fs::write(&temporary_request, request).map_err(|error| format!("Could not stage R request: {error}"))?;
+            std::fs::rename(&temporary_request, &process.request_path).map_err(|error| format!("Could not send request to R: {error}"))?;
+            "FILE".to_owned()
+        };
+        if let Err(error) = process.send_request(message) {
+            self.process = None;
+            return Err(format!("Could not notify the R session: {error}"));
+        }
         let mut console_offset = 0_u64;
         let mut console_buffer = Vec::new();
         let mut execution_output = String::new();
@@ -1164,6 +1193,7 @@ impl RSession {
             }
         };
         let marker = process.request_path.with_file_name(format!("active-{request_id}"));
+        let sent_at = std::time::Instant::now();
         let mut signalled = false;
         #[cfg(windows)]
         let mut retry = None::<std::time::Instant>;
@@ -1268,7 +1298,9 @@ impl RSession {
                     if diagnostics.trim().is_empty() { String::new() } else { format!(": {}", diagnostics.trim()) }
                 ));
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            // Keep short editor requests responsive without polling long jobs at 1 kHz.
+            let interval = if sent_at.elapsed().as_millis() < 25 { 1 } else { 10 };
+            std::thread::sleep(std::time::Duration::from_millis(interval));
         }
     }
 }
@@ -1388,11 +1420,15 @@ impl Drop for RProcess {
 }
 
 impl RProcess {
+    fn send_request(&mut self, mut message: String) -> std::io::Result<()> {
+        use std::io::Write as _;
+        message.push('\n');
+        self.child.stdin.as_mut().ok_or(std::io::ErrorKind::BrokenPipe)?.write_all(message.as_bytes())
+    }
+
     fn request_stop(&mut self) {
-        let temporary_request = self.request_path.with_extension("pending");
-        if std::fs::write(&temporary_request, "0\tSTOP\t0").is_ok() {
-            let _ = std::fs::rename(&temporary_request, &self.request_path);
-        }
+        // EOF wakes the idle bridge and also covers parent process teardown.
+        drop(self.child.stdin.take());
         for _ in 0..50 {
             if self.child.try_wait().ok().flatten().is_some() {
                 break;
@@ -1629,6 +1665,39 @@ mod tests {
         super::drain_console_log(&path, &mut offset, &mut pending, false, &mut |chunk| output.push_str(&chunk)).unwrap();
         assert_eq!(output, "€\n");
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires SingleCellExperiment and Matrix in the R library"]
+    fn single_cell_experiment_pages_keep_the_assay_sparse() {
+        let mut session = RSession::default();
+        let result = session
+            .execute(
+                "suppressPackageStartupMessages(library(SingleCellExperiment))\n\
+             sce <- SingleCellExperiment(assays=list(counts=Matrix::sparseMatrix(i=20000L,j=2L,x=7,dims=c(20000L,3L))))",
+            )
+            .unwrap();
+        assert_eq!(result.error, None);
+        assert!(result.objects.iter().any(|o| o.variable == "sce" && o.category == "Data" && o.dimensions == "20000x3"));
+        let tail = session.data_page("sce", 19_998, 10).unwrap();
+        assert_eq!(tail.total_rows, 20_000);
+        assert_eq!(tail.rows, [["0", "0", "0"], ["0", "7", "0"]]);
+        assert_eq!(session.execute("stopifnot(inherits(assay(sce), 'sparseMatrix'))").unwrap().error, None);
+    }
+
+    #[test]
+    fn short_and_large_requests_share_a_session_without_losing_unicode() {
+        if find_rscript().is_err() {
+            return;
+        }
+        let mut session = RSession::default();
+        for size in [1, 330, 350, 4096, 3] {
+            let text = "한".repeat(size);
+            let result = session.request("VERIFY_PAYLOAD", &text).unwrap();
+            assert_eq!(result.output.trim(), encode_hex(text.as_bytes()));
+        }
+        assert_eq!(session.execute("1 + 1").unwrap().output, "[1] 2\n");
+        session.stop().unwrap();
     }
 
     #[test]
