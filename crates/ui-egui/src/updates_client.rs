@@ -292,6 +292,17 @@ mod native {
         }
 
         #[test]
+        fn stable_patch_reaches_existing_users_on_both_channels() {
+            let feed = body(vec![release("figureide-v0.3.1", false, false, &["FigureIDE-v0.3.1-Windows-x64.zip"])]);
+            for channel in [Channel::Stable, Channel::Beta] {
+                let patch = newest_release(&feed, channel, "0.3.0").unwrap().unwrap();
+                assert_eq!(patch.tag, "figureide-v0.3.1");
+                assert!(select_asset(&patch, Package::WindowsX64).is_some());
+                assert!(newest_release(&feed, channel, "0.3.1").unwrap().is_none());
+            }
+        }
+
+        #[test]
         fn ignores_drafts_invalid_tags_and_other_repositories_and_never_downgrades() {
             let answer = body(vec![
                 release("figureide-v9.0.0", false, true, &[]),
