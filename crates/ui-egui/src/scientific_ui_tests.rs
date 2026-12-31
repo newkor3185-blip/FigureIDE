@@ -737,27 +737,33 @@ fn graph_dock_shows_panel_controls_and_empty_state_at_narrow_width() {
     h.state_mut().run("select.set", json!({"ids": [panel]})).unwrap();
     h.run_steps(5);
     assert!(crate::panel_docking::showing(&h.state().ui, "graph"), "selecting a linked plot focuses Graph");
-    for label in [
-        "Plot Registry (2)",
-        "Linked Panels (1)",
-        "Selected Graph Settings",
-        "Add to Artboard",
-        "Update All",
-        "Select / Focus",
-        "Go to Source",
-        "Relink",
-        "Unlink",
-        "Delete Artwork",
-        "Transform",
-        "R plot size",
-        "Title",
-        "X axis",
-        "Y axis",
-        "Legend",
-        "Plot",
-        "Copy as R Code",
-        "Reset Graph Styles to R",
-    ] {
+    let header = h.get_by_label("Jump to Plot").rect();
+    h.get_by_label("Jump to Plot").click_accesskit();
+    h.run_steps(25);
+    assert_eq!(h.get_by_label("Jump to Plot").rect(), header);
+    assert!(h.get_by_label("Copy as R Code").rect().bottom() <= 1200.0);
+    h.get_by_label("Jump to Transform").click_accesskit();
+    h.run_steps(25);
+    assert!(h.get_by_role_and_label(Role::TextInput, "Output width").rect().top() >= header.bottom());
+    assert!(h.query_by_label("Add to Artboard").is_none());
+    h.get_by_label("Plots  2").click_accesskit();
+    h.run_steps(3);
+    assert!(h.query_all_by_label("Add to Artboard").next().is_some());
+    assert!(h.query_by_label("Output width").is_none());
+    h.state_mut().scientific.graph_filter = "not_a_plot".into();
+    h.run_steps(2);
+    assert!(h.query_by_label("No matching plots.").is_some());
+    h.get_by_label("Clear").click_accesskit();
+    h.run_steps(2);
+    assert!(h.query_all_by_label("Add to Artboard").next().is_some());
+    h.get_by_label("Panels  1").click_accesskit();
+    h.run_steps(3);
+    for label in ["Update All", "Select / Focus", "Go to Source", "Relink", "Unlink", "Delete Artwork"] {
+        assert!(h.query_all_by_label(label).next().is_some(), "missing panel action {label}");
+    }
+    h.get_by_label("Select / Focus").click_accesskit();
+    h.run_steps(3);
+    for label in ["Transform", "R plot size", "Title", "X axis", "Y axis", "Legend", "Plot", "Copy as R Code", "Reset Graph Styles to R"] {
         assert!(h.query_all_by_label(label).next().is_some(), "missing Graph control {label}");
     }
     let x = h.get_by_role_and_label(Role::TextInput, "X position").rect();
@@ -1123,8 +1129,9 @@ fn graph_size_draft_stays_with_ma_panel_while_pca_is_selected() {
     h.state_mut().run("select.set", json!({"ids": [ma.panel_id]})).unwrap();
     h.state_mut().scientific.running = true;
     h.run_steps(5);
-    h.get_by_label("Plot Registry (2)").click_accesskit();
-    h.get_by_label("Linked Panels (2)").click_accesskit();
+    h.get_by_label("Panels  2").click_accesskit();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::Button, "Edit plot").click_accesskit();
     h.run_steps(3);
     let input = h.get_by_role_and_label(Role::TextInput, "Output width");
     input.click();
@@ -1179,6 +1186,8 @@ fn graph_linked_panel_unlink_and_delete_keep_confirmation_and_artwork_policy() {
     h.state_mut().run("window.panel.activate", json!({"panel": "graph"})).unwrap();
     h.run_steps(3);
     let panel = h.state().scientific.linked_panels[0].panel_id;
+    h.get_by_label("Panels  1").click_accesskit();
+    h.run_steps(2);
     h.get_by_label("Unlink").click();
     h.run_steps(2);
     assert!(h.state().session.doc().unwrap().doc.node(vectorcraft_doc::NodeId(panel)).is_some());
@@ -1191,6 +1200,8 @@ fn graph_linked_panel_unlink_and_delete_keep_confirmation_and_artwork_policy() {
     h.state_mut().run("window.panel.activate", json!({"panel": "graph"})).unwrap();
     h.run_steps(3);
     let panel = h.state().scientific.linked_panels[0].panel_id;
+    h.get_by_label("Panels  1").click_accesskit();
+    h.run_steps(2);
     h.get_by_label("Delete Artwork").click();
     h.run_steps(2);
     assert!(h.state().session.doc().unwrap().doc.node(vectorcraft_doc::NodeId(panel)).is_some());

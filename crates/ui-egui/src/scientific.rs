@@ -221,7 +221,16 @@ fn is_graph_tab_request(key: &str) -> bool {
     matches!(key, "plots" | "linked" | "linked_panels" | "graph")
 }
 
-fn focus_graph_tab(app: &mut crate::VectorcraftApp) {
+fn focus_graph_tab(app: &mut crate::VectorcraftApp, key: &str) {
+    if key == "plots" {
+        app.scientific.graph_filter.clear();
+    }
+    app.scientific.graph_view = match key {
+        "plots" => graph_tab::View::Plots,
+        "linked" | "linked_panels" => graph_tab::View::Panels,
+        _ if selected_linked_panel(app).is_some() => graph_tab::View::Edit,
+        _ => graph_tab::View::Plots,
+    };
     app.scientific.enabled = true;
     if let Err(error) = app.run("window.panel.activate", serde_json::json!({"panel": "graph"})) {
         app.scientific.r_status = format!("Could not open Graph tab: {error}");
@@ -377,7 +386,9 @@ pub struct Workspace {
     environment_filter: String,
     selected_object: Option<String>,
     selected_plot: Option<String>,
-    last_selected_linked_panel: Option<u64>,
+    graph_view: graph_tab::View,
+    graph_filter: String,
+    last_selected_linked_panel: Option<(u64, u64)>,
     source_origins: HashMap<String, SourceOrigin>,
     viewer: Option<(String, crate::r_session::DataPage)>,
     viewer_start: usize,
@@ -564,6 +575,8 @@ impl Workspace {
             environment_filter: String::new(),
             selected_object: None,
             selected_plot: None,
+            graph_view: graph_tab::View::Plots,
+            graph_filter: String::new(),
             last_selected_linked_panel: None,
             source_origins: HashMap::new(),
             viewer: None,
@@ -932,7 +945,7 @@ pub(crate) fn configure_workspace(app: &mut crate::VectorcraftApp, params: &serd
     }
     if graph_requested {
         app.ui.r_studio_tab = BottomTab::Console.key().into();
-        focus_graph_tab(app);
+        focus_graph_tab(app, params.get("rTab").and_then(serde_json::Value::as_str).unwrap_or("graph"));
     }
     Ok(())
 }
@@ -1226,7 +1239,7 @@ pub(crate) fn run_command(app: &mut crate::VectorcraftApp, id: &str, p: &serde_j
             };
             if is_graph_tab_request(key) {
                 app.ui.r_studio_tab = BottomTab::Console.key().into();
-                focus_graph_tab(app);
+                focus_graph_tab(app, key);
                 return Some(Ok(json!({"tab": "graph"})));
             }
             let Some(tab) = BottomTab::ALL.into_iter().find(|tab| tab.key() == key) else {
@@ -1337,10 +1350,12 @@ fn panel_entry(ui: &mut egui::Ui, selected: bool, contents: impl FnOnce(&mut egu
     egui::Frame::new()
         .inner_margin(R_PANEL_ENTRY_PADDING)
         .corner_radius(tokens.radius)
-        .fill(if selected { tokens.row_selected } else { tokens.panel })
-        .stroke(if selected { egui::Stroke::new(1.0, tokens.accent) } else { egui::Stroke::NONE })
+        .fill(if selected { tokens.row_selected } else { tokens.panel_darker })
+        .stroke(egui::Stroke::new(1.0, if selected { tokens.accent } else { tokens.divider }))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 5.0;
+            ui.spacing_mut().button_padding = egui::vec2(7.0, 3.0);
             contents(ui);
         });
     ui.add_space(R_PANEL_ENTRY_GAP);

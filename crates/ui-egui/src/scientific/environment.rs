@@ -576,7 +576,7 @@ fn show_environment_object_row(
                 RowActionKind::PlotRegistry => {
                     app.scientific.selected_object = Some(object.variable.clone());
                     app.scientific.selected_plot = Some(object.variable.clone());
-                    super::focus_graph_tab(app);
+                    super::focus_graph_tab(app, "plots");
                 }
                 RowActionKind::Remove => {
                     app.scientific.confirm_object_remove = Some(object.variable.clone());

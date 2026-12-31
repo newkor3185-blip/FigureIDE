@@ -44,13 +44,15 @@ fn show_plot_properties_body(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui,
     app.scientific.properties_source = Some(source);
     let tokens = crate::theme::Tokens::get(ui.ctx());
     let connected = app.scientific.plots.iter().any(|plot| plot.variable == panel.r_variable);
-    ui.label(egui::RichText::new(&panel.r_variable).strong()).on_hover_text(linked_panel_metadata(&panel.r_variable, panel.panel_id));
-    ui.label(
-        egui::RichText::new(if connected { "Linked to R · SVG vectors" } else { "R variable unavailable · SVG vectors retained" })
-            .size(tokens.font_size - 1.0)
-            .color(if connected { tokens.text_dim } else { tokens.warning }),
-    );
-    ui.add_space(4.0);
+    if !auto_apply {
+        ui.label(egui::RichText::new(&panel.r_variable).strong()).on_hover_text(linked_panel_metadata(&panel.r_variable, panel.panel_id));
+        ui.label(
+            egui::RichText::new(if connected { "Linked to R · SVG vectors" } else { "R variable unavailable · SVG vectors retained" })
+                .size(tokens.font_size - 1.0)
+                .color(if connected { tokens.text_dim } else { tokens.warning }),
+        );
+        ui.add_space(4.0);
+    }
     panel_caption(ui, "R plot size");
     let units = app.session.general_unit();
     let field_width = ((ui.available_width() - 48.0) / 2.0).max(36.0);
@@ -135,7 +137,9 @@ fn show_plot_properties_body(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui,
             app.scientific.r_status = format!("Could not apply plot size: {error}");
         }
     }
-    panel_caption(ui, "Resizing renders the linked R plot at the new size.");
+    if !auto_apply {
+        panel_caption(ui, "Resizing renders the linked R plot at the new size.");
+    }
     ui.horizontal_wrapped(|ui| {
         if panel_action(ui, "Update from R", !app.scientific.running && connected, false)
             .on_hover_text("Refresh this linked SVG using the current R object and stored dimensions.")
@@ -169,6 +173,9 @@ fn show_plot_properties_body(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui,
             }
         }
     });
+    if auto_apply {
+        return;
+    }
     let status = if app.scientific.r_status.starts_with("Updated linked panel") {
         "Plot updated from R"
     } else if app.scientific.r_status.starts_with("Reflowed ") {

@@ -12,11 +12,11 @@ pub fn show(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) {
     restore_linked_panels(app);
     poll_messages(app);
     let selected_panel = selected_linked_panel(app);
-    let selected_panel_id = selected_panel.as_ref().map(|panel| panel.panel_id);
+    let selected_panel_id = selected_panel.as_ref().map(|panel| (panel.document_uid, panel.panel_id));
     if app.scientific.last_selected_linked_panel != selected_panel_id {
         if let Some(panel) = selected_panel {
             app.scientific.selected_plot = Some(panel.r_variable);
-            super::focus_graph_tab(app);
+            super::focus_graph_tab(app, "graph");
         }
         app.scientific.last_selected_linked_panel = selected_panel_id;
     }

@@ -9,9 +9,6 @@ const LINE_WIDTH_PRESETS_PT: &[f64] = &[0.0, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0
 const GRID_WIDTH_PRESETS_PT: &[f64] = &[0.0, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0];
 
 fn point_value_control(ui: &mut egui::Ui, id: &str, label: &str, value: &mut Option<f64>, min: f64, presets: &[f64]) -> bool {
-    if value.is_none() {
-        ui.weak("R").on_hover_text("R default; uses the linked plot value until you enter an override");
-    }
     let before = *value;
     match crate::widgets::spin_field_named_fixed_step(
         ui,
@@ -167,31 +164,138 @@ fn justification_row(ui: &mut egui::Ui, value: &mut Option<[f64; 2]>) -> bool {
                     || (response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)));
             });
         }
-    } else {
-        ui.weak("R default");
     }
     committed
 }
 
-pub(crate) fn show(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum View {
+    Plots,
+    Panels,
+    Edit,
+}
+
+pub(crate) fn show(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui, tall: f32) {
     if !app.scientific.enabled {
         ui.label("The Graph Inspector is available in the R workspace.");
         return;
     }
     let document_uid = app.session.active().map(|doc| doc.uid).unwrap_or_default();
     let linked_count = app.scientific.linked_panels.iter().filter(|panel| panel.document_uid == document_uid).count();
-    egui::CollapsingHeader::new(format!("Plot Registry ({})", app.scientific.plots.len()))
-        .id_salt("graph-plot-registry")
+    let selected = selected_linked_panel(app);
+    let tokens = crate::theme::Tokens::get(ui.ctx());
+    let top = ui.cursor().top();
+    let mut view = app.scientific.graph_view;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.0;
+        let width = ((ui.available_width() - 6.0) / 3.0).floor();
+        for (tab, label, hint) in [
+            (View::Plots, format!("Plots  {}", app.scientific.plots.len()), "Add a plot from R to the artboard"),
+            (View::Panels, format!("Panels  {linked_count}"), "Manage linked panels in this document"),
+            (View::Edit, "Edit plot".to_owned(), "Edit the selected graph"),
+        ] {
+            let active = view == tab;
+            let text = egui::RichText::new(label).font(crate::theme::semibold(tokens.font_size)).color(if active {
+                tokens.text_strong
+            } else {
+                tokens.text_dim
+            });
+            let button =
+                egui::Button::new(text).fill(if active { tokens.row_selected } else { tokens.panel_darker }).stroke(egui::Stroke::NONE).truncate();
+            let response = ui.add_sized([width, 30.0], button.selected(active)).on_hover_text(hint);
+            if active {
+                let rect = response.rect.shrink2(egui::vec2(5.0, 1.0));
+                ui.painter().line_segment([rect.left_bottom(), rect.right_bottom()], egui::Stroke::new(2.0, tokens.accent));
+            }
+            if response.clicked() {
+                view = tab;
+            }
+        }
+    });
+    app.scientific.graph_view = view;
+    ui.add_space(4.0);
+    if view == View::Plots && (!app.scientific.plots.is_empty() || !app.scientific.graph_filter.is_empty()) {
+        ui.horizontal(|ui| {
+            let filter = &mut app.scientific.graph_filter;
+            let width = (ui.available_width() - 60.0).max(40.0);
+            ui.add(egui::TextEdit::singleline(filter).hint_text("Find plot by name or type").desired_width(width));
+            if ui.add_enabled(!filter.is_empty(), egui::Button::new("Clear")).clicked() {
+                filter.clear();
+            }
+        });
+        ui.add_space(3.0);
+    }
+    let mut jump = None;
+    if view == View::Edit
+        && let Some(panel) = &selected
+    {
+        let plot = app.scientific.plots.iter().find(|plot| plot.variable == panel.r_variable);
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(format!("Panel {}", panel.label)).color(tokens.text_dim));
+            ui.add(egui::Label::new(egui::RichText::new(&panel.r_variable).font(crate::theme::semibold(tokens.font_size + 2.0))).truncate())
+                .on_hover_text(&panel.r_variable);
+        });
+        if let Some(plot) = plot {
+            ui.horizontal_wrapped(|ui| {
+                super::status::show_status_indicator(app, ui);
+                panel_caption(ui, format!("{} · {:.1} × {:.1} mm", plot.plot_kind, panel.width_mm, panel.height_mm));
+            });
+            if plot.plot_kind == "ggplot" {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let width = ((ui.available_width() - 16.0) / 5.0).floor().max(50.0);
+                    for (label, target) in [("Size", "Transform"), ("Title", "Title"), ("Axes", "X axis"), ("Legend", "Legend"), ("Grid", "Plot")] {
+                        if ui
+                            .add_sized([width, 25.0], egui::Button::new(label))
+                            .accessible_name(format!("Jump to {target}"))
+                            .on_hover_text(format!("Go to {target}"))
+                            .clicked()
+                        {
+                            jump = Some(target);
+                        }
+                    }
+                });
+            }
+        } else {
+            ui.colored_label(tokens.warning, "R variable missing · existing artwork retained");
+        }
+        crate::widgets::divider(ui);
+    }
+    let height = (tall - (ui.cursor().top() - top)).max(1.0);
+    let area = egui::ScrollArea::vertical()
+        .id_salt(("graph-body", document_uid, view))
+        .max_height(height)
+        .min_scrolled_height(height)
+        .auto_shrink([false, true]);
+    crate::widgets::panel_scroll(ui, area, |ui| {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        match view {
+            View::Plots => super::plot_registry::show_plot_registry(app, ui),
+            View::Panels => super::linked_plots::show_linked_panel_entries(app, ui),
+            View::Edit if selected.is_none() => {
+                panel_caption(ui, "Select an R-linked plot on the artboard to edit its graph settings.");
+                if linked_count > 0 {
+                    super::linked_plots::show_linked_panel_entries(app, ui);
+                } else if ui.button("Browse R plots").clicked() {
+                    app.scientific.graph_view = View::Plots;
+                }
+            }
+            View::Edit => show_selected_graph_settings(app, ui, jump),
+        }
+    });
+}
+
+fn section(ui: &mut egui::Ui, title: &str, id: &str, jump: Option<&str>, body: impl FnOnce(&mut egui::Ui)) {
+    let tokens = crate::theme::Tokens::get(ui.ctx());
+    let target = jump == Some(title);
+    let header = egui::CollapsingHeader::new(egui::RichText::new(title).font(crate::theme::semibold(tokens.font_size)).color(tokens.text_strong))
+        .id_salt(("graph-component", id))
         .default_open(true)
-        .show(ui, |ui| super::plot_registry::show_plot_registry(app, ui));
-    egui::CollapsingHeader::new(format!("Linked Panels ({linked_count})"))
-        .id_salt("graph-linked-panels")
-        .default_open(true)
-        .show(ui, |ui| super::linked_plots::show_linked_panel_entries(app, ui));
-    egui::CollapsingHeader::new("Selected Graph Settings")
-        .id_salt("graph-selected-settings")
-        .default_open(true)
-        .show(ui, |ui| show_selected_graph_settings(app, ui));
+        .open(target.then_some(true));
+    let response = header.show_unindented(ui, body);
+    if target {
+        response.header_response.scroll_to_me(Some(egui::Align::Min));
+    }
 }
 
 fn property_popover<R>(ui: &mut egui::Ui, id: &str, label: &str, content: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
@@ -206,8 +310,7 @@ fn property_popover_with_response<R>(
 ) -> (Option<R>, egui::Response) {
     let response = ui
         .push_id(("graph-advanced", id), |ui| {
-            ui.add(egui::Label::new(egui::RichText::new(label).underline()).sense(egui::Sense::click()))
-                .on_hover_text(format!("More {label} settings"))
+            ui.add(egui::Button::new(label).min_size(egui::vec2(66.0, 22.0))).on_hover_text(format!("More {label} settings"))
         })
         .inner;
     let popup = crate::widgets::popover(&response, response.clicked(), |ui| {
@@ -287,8 +390,7 @@ fn compact_number_control_with_width(
 ) -> bool {
     let mut committed = false;
     if value.is_none() {
-        ui.weak("R default");
-        if ui.small_button("+").on_hover_text("Set a FigureIDE override").clicked() {
+        if ui.button("R default  +").on_hover_text("Set a FigureIDE override").clicked() {
             *value = Some(suggested);
             committed = true;
         }
@@ -342,9 +444,9 @@ fn basic_grid_visibility(ui: &mut egui::Ui, label: &str, x: &mut Option<bool>, y
     changed
 }
 
-fn axis_component(ui: &mut egui::Ui, title: &str, id: &str, style: &mut GraphStyle, x_axis: bool) -> bool {
+fn axis_component(ui: &mut egui::Ui, title: &str, id: &str, style: &mut GraphStyle, x_axis: bool, jump: Option<&str>) -> bool {
     let mut committed = false;
-    egui::CollapsingHeader::new(title).id_salt(("graph-component", id)).default_open(true).show(ui, |ui| {
+    section(ui, title, id, jump, |ui| {
         if x_axis {
             ui.horizontal_wrapped(|ui| {
                 property_popover(ui, "x-axis-line", "Line", |ui| {
@@ -432,17 +534,14 @@ fn axis_component(ui: &mut egui::Ui, title: &str, id: &str, style: &mut GraphSty
     committed
 }
 
-fn show_selected_graph_settings(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) {
+fn show_selected_graph_settings(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui, jump: Option<&str>) {
     let Some(panel) = selected_linked_panel(app) else {
         ui.label("Select an R-linked plot on the artboard to edit its graph settings.");
         return;
     };
-    let connected = app.scientific.plots.iter().any(|plot| plot.variable == panel.r_variable);
     let is_ggplot = app.scientific.plots.iter().any(|plot| plot.variable == panel.r_variable && plot.plot_kind == "ggplot");
     let draft_key = (panel.document_uid, panel.panel_id);
     let mut draft = app.scientific.graph_drafts.entry(draft_key).or_insert_with(|| panel.graph_style.clone()).clone();
-    ui.strong(format!("Panel {} · {}", panel.label, panel.r_variable));
-    ui.label(if connected { "Connected to R" } else { "R variable missing · existing artwork retained" });
     if app.scientific.running {
         panel_caption(ui, "Rendering in progress; committed changes will apply afterward.");
     }
@@ -451,13 +550,13 @@ fn show_selected_graph_settings(app: &mut crate::VectorcraftApp, ui: &mut egui::
     }
 
     ui.scope(|ui| {
-        egui::CollapsingHeader::new("Transform").id_salt(("graph-component", "transform")).default_open(true).show(ui, |ui| {
+        section(ui, "Transform", "transform", jump, |ui| {
             super::inspector::show_graph_plot_properties(app, ui);
         });
         crate::widgets::divider(ui);
         let mut committed = false;
         if is_ggplot {
-            egui::CollapsingHeader::new("Title").id_salt(("graph-component", "title")).default_open(true).show(ui, |ui| {
+            section(ui, "Title", "title", jump, |ui| {
                 committed |= basic_text_row(
                     ui,
                     TextRowSpec {
@@ -531,11 +630,11 @@ fn show_selected_graph_settings(app: &mut crate::VectorcraftApp, ui: &mut egui::
                 );
             });
             crate::widgets::divider(ui);
-            committed |= axis_component(ui, "X axis", "x-axis", &mut draft, true);
+            committed |= axis_component(ui, "X axis", "x-axis", &mut draft, true, jump);
             crate::widgets::divider(ui);
-            committed |= axis_component(ui, "Y axis", "y-axis", &mut draft, false);
+            committed |= axis_component(ui, "Y axis", "y-axis", &mut draft, false, jump);
             crate::widgets::divider(ui);
-            egui::CollapsingHeader::new("Legend").id_salt(("graph-component", "legend")).default_open(true).show(ui, |ui| {
+            section(ui, "Legend", "legend", jump, |ui| {
                 let before = draft.legend_position;
                 ui.horizontal(|ui| {
                     let label = ui.label("Position");
@@ -595,6 +694,8 @@ fn show_selected_graph_settings(app: &mut crate::VectorcraftApp, ui: &mut egui::
                     });
                     committed |= popover.unwrap_or(false);
                     committed |= compact_number_control(ui, &mut draft.legend_key_mm, 5.0, " mm", 0.1..=100.0, Some(key_label.id));
+                });
+                ui.horizontal_wrapped(|ui| {
                     committed |= compact_number(ui, "Key width", &mut draft.legend_key_width_mm, 5.0, " mm", 0.0..=100.0);
                 });
                 let before = draft.legend_direction;
@@ -613,7 +714,7 @@ fn show_selected_graph_settings(app: &mut crate::VectorcraftApp, ui: &mut egui::
                 committed |= justification_row(ui, &mut draft.legend_justification);
             });
             crate::widgets::divider(ui);
-            egui::CollapsingHeader::new("Plot").id_salt(("graph-component", "plot")).default_open(true).show(ui, |ui| {
+            section(ui, "Plot", "plot", jump, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     let (popover, _label_response) = property_popover_with_response(ui, "major-grid", "Major grid", |ui| {
                         let mut changed = string_row(ui, "Grid colour", &mut draft.major_grid_colour, "grey85");
@@ -735,7 +836,7 @@ mod tests {
         let ctx = egui::Context::default();
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(420.0, 900.0));
         let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
-            super::show(&mut app, ui);
+            super::show(&mut app, ui, 900.0);
         });
         assert!(!output.shapes.is_empty());
         output.textures_delta.clear();

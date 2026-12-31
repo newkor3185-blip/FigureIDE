@@ -377,7 +377,7 @@ pub fn num_field(ui: &mut Ui, id: impl std::hash::Hash, value: Option<f64>, unit
 /// its label painted separately): screen readers name the field `name` (already translated).
 pub fn num_field_named(ui: &mut Ui, id: impl std::hash::Hash, name: Option<&str>, value: Option<f64>, unit: Unit, width: f32) -> Option<f64> {
     let label = take_previous_label(ui);
-    unit_field(ui, id, label, name, value, unit, width, false, ANY)
+    unit_field(ui, id, label, name, value, unit, width, false, ANY, None)
 }
 
 /// Any number: the bounds of a field that has none.
@@ -402,11 +402,27 @@ fn unit_field(
     width: f32,
     share_of_value: bool,
     bounds: RangeInclusive<f64>,
+    inherited: Option<&str>,
 ) -> Option<f64> {
     let id = id_with(ui.scope_id(), id);
     let shown = value.map(|v| unit.format(v)).unwrap_or_default();
     take_dialog_focus(ui, id, &shown);
     let (mut buf, commit, resp, rect) = recessed_text(ui, id, &shown, width, 1, label, name);
+    if let Some(inherited) = inherited
+        && value.is_none()
+        && buf.is_empty()
+        && !resp.has_focus()
+    {
+        let tokens = crate::theme::Tokens::get(ui.ctx());
+        ui.painter().with_clip_rect(rect.intersect(ui.clip_rect())).text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "Auto",
+            egui::FontId::proportional(11.5),
+            tokens.text_dim,
+        );
+        resp.clone().on_hover_text(inherited);
+    }
     select_all_on_focus(ui, &resp, &buf);
     // ↑/↓ and the wheel step in the field's unit; a drag on its label scrubs it.
     let typed = typed_unit(ui.ctx(), unit);
@@ -606,7 +622,7 @@ pub fn size_field_named(ui: &mut Ui, id: impl std::hash::Hash, name: Option<&str
             }
         });
     }
-    unit_field(ui, id, label, name, value, unit, width, true, ANY)
+    unit_field(ui, id, label, name, value, unit, width, true, ANY, None)
 }
 
 /// Select all of `text` in text field `id`.
@@ -1924,7 +1940,7 @@ pub fn spin_field_named_fixed_step(
         presets,
         true,
         &|v| unit.format(v),
-        &mut |ui, fw, label| unit_field(ui, id, label, name, value, unit, fw, false, min..=f64::INFINITY),
+        &mut |ui, fw, label| unit_field(ui, id, label, name, value, unit, fw, false, min..=f64::INFINITY, inherit_label),
     )
 }
 
@@ -1978,7 +1994,7 @@ pub fn spin_field_auto_named(
 ) -> Option<SpinPick> {
     let label = take_previous_label(ui);
     spin_generic(ui, label, value, auto, auto.map(|_| tl!("Auto")), width, step, min, presets, false, &|v| unit.format(v), &mut |ui, fw, label| {
-        unit_field(ui, id, label, name, value, unit, fw, false, min..=f64::INFINITY)
+        unit_field(ui, id, label, name, value, unit, fw, false, min..=f64::INFINITY, None)
     })
 }
 

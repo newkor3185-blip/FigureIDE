@@ -11,12 +11,24 @@ pub(super) fn show_plot_registry(app: &mut crate::VectorcraftApp, ui: &mut egui:
 }
 
 fn show_plot_registry_entries(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) {
-    let plots = app.scientific.plots.clone();
-    if plots.is_empty() {
-        panel_caption(ui, "No supported plot objects. Run R code to populate the registry.");
+    if app.scientific.plots.is_empty() {
+        ui.strong("No plots yet");
+        panel_caption(ui, "Assign a plot to a variable in R, then run the code with Ctrl+Enter.");
+        ui.monospace("p <- ggplot2::ggplot(mtcars)");
         return;
     }
     let document_uid = app.session.active().map(|doc| doc.uid).unwrap_or_default();
+    let query = app.scientific.graph_filter.trim().to_lowercase();
+    let plots: Vec<_> = app
+        .scientific
+        .plots
+        .iter()
+        .filter(|plot| query.is_empty() || plot.variable.to_lowercase().contains(&query) || plot.plot_kind.to_lowercase().contains(&query))
+        .cloned()
+        .collect();
+    if plots.is_empty() {
+        panel_caption(ui, "No matching plots.");
+    }
     for plot in plots {
         let instances =
             app.scientific.linked_panels.iter().filter(|panel| panel.document_uid == document_uid && panel.r_variable == plot.variable).count();
@@ -25,13 +37,20 @@ fn show_plot_registry_entries(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui
             if panel_name(ui, &plot.variable, selected).clicked() {
                 app.scientific.selected_plot = Some(plot.variable.clone());
             }
-            panel_caption(ui, format!("{} | {instances} linked", plot.description))
+            panel_caption(ui, format!("{} · {instances} linked", plot.description))
                 .on_hover_text(object_metadata_tooltip(&plot.classes, &plot.data_type));
             ui.horizontal_wrapped(|ui| {
                 if panel_action(ui, "Select", true, false).clicked() {
                     app.scientific.selected_plot = Some(plot.variable.clone());
                 }
-                if panel_action(ui, "Add to Artboard", !app.scientific.running, false)
+                let tokens = crate::theme::Tokens::get(ui.ctx());
+                if ui
+                    .add_enabled(
+                        !app.scientific.running,
+                        egui::Button::new(egui::RichText::new("Add to Artboard").strong().color(tokens.text_strong))
+                            .fill(tokens.row_selected)
+                            .stroke(egui::Stroke::new(1.0, tokens.accent)),
+                    )
                     .on_hover_text("Create a separate R-linked instance. Repeating this action adds another instance.")
                     .clicked()
                 {

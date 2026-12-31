@@ -49,8 +49,13 @@ fn linked_panel_entries(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) {
             panel_caption(ui, format!("{:.1} x {:.1} mm | {}", panel.width_mm, panel.height_mm, panel.resize_mode.as_str()));
             ui.horizontal_wrapped(|ui| {
                 if panel_action(ui, "Select / Focus", true, false).clicked() {
-                    let _ = app.run("select.set", serde_json::json!({"ids": [panel.panel_id]}));
-                    app.scientific.selected_plot = Some(panel.r_variable.clone());
+                    match app.run("select.set", serde_json::json!({"ids": [panel.panel_id]})) {
+                        Ok(_) => {
+                            app.scientific.selected_plot = Some(panel.r_variable.clone());
+                            app.scientific.graph_view = super::graph_tab::View::Edit;
+                        }
+                        Err(error) => app.scientific.r_status = format!("Could not select panel: {error}"),
+                    }
                 }
                 if panel_action(ui, "Go to Source", true, false).clicked() {
                     app.scientific.selected_plot = Some(panel.r_variable.clone());
