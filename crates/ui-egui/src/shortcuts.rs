@@ -546,6 +546,15 @@ pub fn handle(app: &mut VectorcraftApp, ctx: &egui::Context) {
         return;
     }
     if !(ctx.input(|input| input.focused) || app.forwarded_frame && ctx.viewport_id() == egui::ViewportId::ROOT) {
+        // A control-channel Escape targets this window even when it has no OS focus.
+        if app.synthetic_frame
+            && ctx.viewport_id() == egui::ViewportId::ROOT
+            && app.ui.dialog.is_none()
+            && !app.ui.palette_open
+            && app.injected_events.iter().any(|event| matches!(event, egui::Event::Key { key: Key::Escape, pressed: true, .. }))
+        {
+            crate::scientific::interrupt_on_escape(app, ctx);
+        }
         crate::ime::controls_without_editor(app, ctx);
         return;
     }

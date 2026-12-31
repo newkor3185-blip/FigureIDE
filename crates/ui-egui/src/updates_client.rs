@@ -25,11 +25,19 @@ pub struct Settings {
     pub last_successful_check: Option<i64>,
     pub skipped_version: Option<String>,
     pub notified_version: Option<String>,
+    pub notified_at: Option<i64>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { automatic_checks: true, channel: Channel::Beta, last_successful_check: None, skipped_version: None, notified_version: None }
+        Self {
+            automatic_checks: true,
+            channel: Channel::Beta,
+            last_successful_check: None,
+            skipped_version: None,
+            notified_version: None,
+            notified_at: None,
+        }
     }
 }
 
@@ -280,6 +288,17 @@ mod native {
                 let latest = newest_release(&answer, channel, "0.2.1-beta.1").unwrap().unwrap();
                 assert_eq!(latest.tag, "figureide-v0.3.0");
                 assert_eq!(latest.version.unwrap().to_string(), "0.3.0");
+            }
+        }
+
+        #[test]
+        fn stable_patch_reaches_existing_users_on_both_channels() {
+            let feed = body(vec![release("figureide-v0.3.1", false, false, &["FigureIDE-v0.3.1-Windows-x64.zip"])]);
+            for channel in [Channel::Stable, Channel::Beta] {
+                let patch = newest_release(&feed, channel, "0.3.0").unwrap().unwrap();
+                assert_eq!(patch.tag, "figureide-v0.3.1");
+                assert!(select_asset(&patch, Package::WindowsX64).is_some());
+                assert!(newest_release(&feed, channel, "0.3.1").unwrap().is_none());
             }
         }
 

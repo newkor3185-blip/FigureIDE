@@ -52,6 +52,8 @@ pub mod prefs_dialog;
 pub mod print;
 mod r_editor;
 mod r_session;
+#[cfg(windows)]
+pub use r_interrupt::r_interrupt_helper;
 pub mod recovery;
 pub mod render_worker;
 pub mod scientific;

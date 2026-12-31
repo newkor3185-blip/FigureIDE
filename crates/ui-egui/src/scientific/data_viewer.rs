@@ -10,6 +10,7 @@ pub(crate) fn show_data_viewer_tab(workspace: &mut Workspace, ui: &mut Ui, heigh
     let t = Tokens::get(ui.ctx());
     let mut action_close = false;
     let mut action_refresh = false;
+    let mut jump = None;
     let mut action_next = false;
     let mut action_prev = false;
 
@@ -42,7 +43,20 @@ pub(crate) fn show_data_viewer_tab(workspace: &mut Workspace, ui: &mut Ui, heigh
                 ui.spinner();
                 ui.label(RichText::new("Loading...").size(t.font_size - 1.0).color(t.text_dim));
             }
-
+        });
+        ui.horizontal_wrapped(|ui| {
+            let tab = &workspace.viewer_tabs[tab_idx];
+            if let Some(page) = &tab.page {
+                let pages = page.total_rows.div_ceil(50).max(1);
+                let mut number = tab.page_start / 50 + 1;
+                if ui
+                    .add_enabled(!workspace.running, egui::DragValue::new(&mut number).range(1..=pages).prefix("Page ").update_while_editing(false))
+                    .changed()
+                {
+                    jump = Some(number.saturating_sub(1).saturating_mul(50));
+                }
+                ui.label(format!("/ {pages}"));
+            }
             // Right-aligned controls
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button("✕ Close").on_hover_text("Close Data Viewer tab").clicked() {
@@ -63,16 +77,17 @@ pub(crate) fn show_data_viewer_tab(workspace: &mut Workspace, ui: &mut Ui, heigh
                 if ui.add_enabled(can_prev, egui::Button::new("⮜ Prev").small()).clicked() {
                     action_prev = true;
                 }
-
-                // Filter search input
-                let filter_rect =
-                    ui.add(egui::TextEdit::singleline(&mut workspace.viewer_tabs[tab_idx].filter).desired_width(120.0).hint_text("Filter rows..."));
-                if !workspace.viewer_tabs[tab_idx].filter.is_empty() && ui.small_button("✕").on_hover_text("Clear filter").clicked() {
-                    workspace.viewer_tabs[tab_idx].filter.clear();
-                }
-                let _ = filter_rect;
-                ui.label(RichText::new("Filter:").size(t.font_size - 1.0).color(t.text_dim));
             });
+        });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Filter:").size(t.font_size - 1.0).color(t.text_dim));
+            // Filter search input
+            let filter_rect =
+                ui.add(egui::TextEdit::singleline(&mut workspace.viewer_tabs[tab_idx].filter).desired_width(120.0).hint_text("Filter rows..."));
+            if !workspace.viewer_tabs[tab_idx].filter.is_empty() && ui.small_button("✕").on_hover_text("Clear filter").clicked() {
+                workspace.viewer_tabs[tab_idx].filter.clear();
+            }
+            let _ = filter_rect;
         });
 
         ui.separator();
@@ -82,20 +97,22 @@ pub(crate) fn show_data_viewer_tab(workspace: &mut Workspace, ui: &mut Ui, heigh
             workspace.close_data_viewer(name);
             return;
         }
+        if let Some(start) = jump {
+            request_data_page(workspace, name.to_owned(), start);
+            return;
+        }
         if action_refresh {
             let start = workspace.viewer_tabs[tab_idx].page_start;
             request_data_page(workspace, name.to_owned(), start);
             return;
         }
         if action_next {
-            workspace.viewer_tabs[tab_idx].page_start = workspace.viewer_tabs[tab_idx].page_start.saturating_add(50);
-            let start = workspace.viewer_tabs[tab_idx].page_start;
+            let start = workspace.viewer_tabs[tab_idx].page_start.saturating_add(50);
             request_data_page(workspace, name.to_owned(), start);
             return;
         }
         if action_prev {
-            workspace.viewer_tabs[tab_idx].page_start = workspace.viewer_tabs[tab_idx].page_start.saturating_sub(50);
-            let start = workspace.viewer_tabs[tab_idx].page_start;
+            let start = workspace.viewer_tabs[tab_idx].page_start.saturating_sub(50);
             request_data_page(workspace, name.to_owned(), start);
             return;
         }
@@ -134,71 +151,79 @@ pub(crate) fn show_data_viewer_tab(workspace: &mut Workspace, ui: &mut Ui, heigh
                 ui.add_space(8.0);
                 ui.label(RichText::new(format!("Loading '{name}' from R session...")).color(t.text_dim));
             });
-        } else if let Some(page) = workspace.viewer_tabs[tab_idx].page.clone() {
+        } else if let Some(page) = workspace.viewer_tabs[tab_idx].page.as_ref() {
             let mut toggle_sort = None;
-            egui::ScrollArea::both().id_salt(("data_viewer_scroll", name)).auto_shrink([false, false]).show(ui, |ui| {
-                egui::Grid::new(("data_viewer_grid", name)).striped(true).spacing(egui::vec2(14.0, 4.0)).show(ui, |ui| {
-                    // Header row
-                    ui.label(RichText::new("#").strong().color(t.text_dim));
-                    for (col_idx, (col_name, col_type)) in page.columns.iter().enumerate() {
-                        let sort_marker = if workspace.viewer_tabs[tab_idx].sort_column == Some(col_idx) {
-                            if workspace.viewer_tabs[tab_idx].sort_ascending { " ▲" } else { " ▼" }
-                        } else {
-                            ""
+            let tab = &workspace.viewer_tabs[tab_idx];
+            egui::ScrollArea::both().id_salt(("data_viewer_scroll", name)).auto_shrink([false, false]).show_viewport(ui, |ui, viewport| {
+                // Filter rows
+                let filter = workspace.viewer_tabs[tab_idx].filter.trim().to_lowercase();
+                let mut visible_rows: Vec<(usize, &Vec<String>)> = page
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, row)| filter.is_empty() || row.iter().any(|cell| cell.to_lowercase().contains(&filter)))
+                    .collect();
+
+                // Sort rows
+                if let Some(sort_col) = workspace.viewer_tabs[tab_idx].sort_column {
+                    let ascending = workspace.viewer_tabs[tab_idx].sort_ascending;
+                    visible_rows.sort_by(|(_, a), (_, b)| {
+                        let val_a = a.get(sort_col).map(String::as_str).unwrap_or("");
+                        let val_b = b.get(sort_col).map(String::as_str).unwrap_or("");
+                        let ord = match (val_a.parse::<f64>(), val_b.parse::<f64>()) {
+                            (Ok(na), Ok(nb)) => na.partial_cmp(&nb).unwrap_or(std::cmp::Ordering::Equal),
+                            _ => val_a.cmp(val_b),
                         };
-                        let header_text = format!("{col_name}{sort_marker}\n<{col_type}>");
-                        let btn = egui::Button::new(RichText::new(header_text).size(t.font_size - 1.0).strong().color(t.text_strong)).frame(false);
-                        if ui.add(btn).on_hover_text(format!("Click to sort by {col_name}")).clicked() {
-                            toggle_sort = Some(col_idx);
-                        }
-                    }
-                    ui.end_row();
+                        if ascending { ord } else { ord.reverse() }
+                    });
+                }
 
-                    // Filter rows
-                    let filter = workspace.viewer_tabs[tab_idx].filter.trim().to_lowercase();
-                    let mut visible_rows: Vec<(usize, &Vec<String>)> = page
-                        .rows
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, row)| filter.is_empty() || row.iter().any(|cell| cell.to_lowercase().contains(&filter)))
-                        .collect();
-
-                    // Sort rows
-                    if let Some(sort_col) = workspace.viewer_tabs[tab_idx].sort_column {
-                        let ascending = workspace.viewer_tabs[tab_idx].sort_ascending;
-                        visible_rows.sort_by(|(_, a), (_, b)| {
-                            let val_a = a.get(sort_col).map(String::as_str).unwrap_or("");
-                            let val_b = b.get(sort_col).map(String::as_str).unwrap_or("");
-                            let ord = match (val_a.parse::<f64>(), val_b.parse::<f64>()) {
-                                (Ok(na), Ok(nb)) => na.partial_cmp(&nb).unwrap_or(std::cmp::Ordering::Equal),
-                                _ => val_a.cmp(val_b),
+                let pitch = ui.text_style_height(&egui::TextStyle::Body).max(t.font_size) + 8.0;
+                let width = (t.font_size * 11.0).max(100.0);
+                let origin = ui.cursor().min;
+                ui.set_min_size(egui::vec2(width * (page.columns.len() + 1) as f32, pitch * (visible_rows.len() + 3) as f32));
+                let first = (viewport.min.x / width).floor().max(0.0) as usize;
+                let last = ((viewport.max.x / width).ceil() as usize).min(page.columns.len() + 1);
+                let first_row = ((viewport.min.y / pitch).floor() as usize).saturating_sub(2);
+                let last_row = (viewport.max.y / pitch).ceil() as usize;
+                for col in first..last {
+                    let pos = origin + egui::vec2(col as f32 * width, 0.0);
+                    let index = col.checked_sub(1);
+                    if viewport.min.y < pitch * 2.0 {
+                        let rect = egui::Rect::from_min_size(pos, egui::vec2(width - 4.0, pitch * 2.0));
+                        if let Some((col_name, ty)) = index.and_then(|i| page.columns.get(i)) {
+                            let marker = if tab.sort_column != index {
+                                ""
+                            } else if tab.sort_ascending {
+                                " ▲"
+                            } else {
+                                " ▼"
                             };
-                            if ascending { ord } else { ord.reverse() }
-                        });
-                    }
-
-                    if visible_rows.is_empty() {
-                        ui.label("");
-                        ui.label(RichText::new("No matching rows found").italics().color(t.text_dim));
-                        ui.end_row();
-                    } else {
-                        let page_start = workspace.viewer_tabs[tab_idx].page_start;
-                        for (orig_offset, row) in visible_rows {
-                            let row_num = page_start + orig_offset + 1;
-                            ui.label(RichText::new(row_num.to_string()).color(t.text_dim).monospace());
-                            for cell in row {
-                                if cell == "NA" {
-                                    ui.label(RichText::new("NA").italics().color(t.text_dim));
-                                } else {
-                                    ui.label(RichText::new(cell).color(t.text));
-                                }
+                            let button = egui::Button::new(RichText::new(format!("{col_name}{marker} <{ty}>")).strong()).frame(false).truncate();
+                            if ui.put(rect, button).on_hover_text(format!("Click to sort by {col_name}")).clicked() {
+                                toggle_sort = index;
                             }
-                            ui.end_row();
+                        } else {
+                            ui.put(rect, egui::Label::new("#"));
                         }
                     }
-                });
+                    for (row_idx, (offset, row)) in visible_rows.iter().enumerate().take(last_row).skip(first_row) {
+                        let rect = egui::Rect::from_min_size(pos + egui::vec2(0.0, (row_idx + 2) as f32 * pitch), egui::vec2(width - 4.0, pitch));
+                        if row_idx % 2 == 1 {
+                            ui.painter().rect_filled(rect, 0.0, t.panel);
+                        }
+                        let value = index.map_or_else(|| (tab.page_start + offset + 1).to_string(), |i| row.get(i).cloned().unwrap_or_default());
+                        let text = if value == "NA" { RichText::new(value).italics().color(t.text_dim) } else { RichText::new(value).color(t.text) };
+                        ui.put(rect, egui::Label::new(text).truncate());
+                    }
+                }
+                if visible_rows.is_empty() {
+                    ui.put(
+                        egui::Rect::from_min_size(origin + egui::vec2(0.0, 2.0 * pitch), egui::vec2(width * 2.0, pitch)),
+                        egui::Label::new("No matching rows found"),
+                    );
+                }
             });
-
             if let Some(col_idx) = toggle_sort {
                 if workspace.viewer_tabs[tab_idx].sort_column == Some(col_idx) {
                     workspace.viewer_tabs[tab_idx].sort_ascending = !workspace.viewer_tabs[tab_idx].sort_ascending;

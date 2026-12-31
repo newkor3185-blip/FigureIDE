@@ -1698,9 +1698,12 @@ pub(crate) fn complete_expression_span(script: &str, cursor_line: usize) -> Resu
         .ok_or_else(|| "No complete R expression at or after the cursor".to_owned())?;
 
     let (start_line, end_line) = expressions[chosen];
-    let next_line = expressions.get(chosen + 1).map(|(next_start, _)| *next_start);
-    let lines: Vec<&str> = script.split('\n').collect();
-    let expression = lines.get(start_line..=end_line).ok_or_else(|| "Expression span out of bounds".to_owned())?.join("\n");
+    let next_line = expressions.iter().skip(chosen + 1).find(|(start, _)| *start > end_line).map(|(start, _)| *start);
+    // Keep semicolon-separated expressions on the same line together. Slice the
+    // original UTF-8 source instead of collecting and joining every line again.
+    let start = line_start_byte(script, start_line).ok_or("Expression span out of bounds")?;
+    let end = line_start_byte(script, end_line.saturating_add(1)).map_or(script.len(), |byte| byte.saturating_sub(1));
+    let expression = script.get(start..end).ok_or("Expression span out of bounds")?.to_owned();
     Ok((expression, start_line, end_line, next_line))
 }
 
@@ -1736,7 +1739,7 @@ pub(super) fn run_current_expression(workspace: &mut Workspace, editor_id: egui:
         return;
     }
 
-    let (expression, start_line, end_line, mut next_line) = match complete_expression_span(&script, cursor_line) {
+    let (expression, start_line, _, next_line) = match complete_expression_span(&script, cursor_line) {
         Ok(span) => span,
         Err(error) => {
             if error.contains("No complete R expression") {
@@ -1753,28 +1756,25 @@ pub(super) fn run_current_expression(workspace: &mut Workspace, editor_id: egui:
         }
     };
 
-    if next_line.is_some_and(|line| line <= end_line) {
-        next_line = complete_expression_span(&script, end_line.saturating_add(1)).ok().map(|(_, next_start, _, _)| next_start);
-    }
     if expression.trim().is_empty() {
         workspace.r_status = "No complete R expression at the cursor".into();
         return;
     }
 
     let append_newline = next_line.is_none() && !script.ends_with('\n');
-    let mut source_revision = script.clone();
+    let mut source_revision = script;
     if append_newline {
         let ctx = workspace.repaint_ctx.clone();
         if let Some(active_mut) = workspace.active_script_mut() {
             append_eof_newline(active_mut, ctx.as_ref(), Some(editor_id));
             let updated_revision = active_mut.text.clone();
             for origin in workspace.source_origins.values_mut() {
-                if origin.script_id == script_id && origin.source_revision == script {
+                if origin.script_id == script_id && origin.source_revision == source_revision {
                     origin.source_revision = updated_revision.clone();
                 }
             }
             for queued in workspace.execution_queue.iter_mut() {
-                if queued.script_id == Some(script_id) && queued.source_revision.as_ref() == Some(&script) {
+                if queued.script_id == Some(script_id) && queued.source_revision.as_ref() == Some(&source_revision) {
                     queued.source_revision = Some(updated_revision.clone());
                 }
             }
@@ -1866,6 +1866,13 @@ mod tests {
         assert_eq!(exp, "print(y)");
         assert_eq!((start, end), (3, 3));
         assert_eq!(next, None);
+    }
+
+    #[test]
+    fn expression_span_keeps_unicode_and_steps_over_semicolons() {
+        let script = "# 한글\nx <- 'α'; print(x)\n# 다음\nprint('끝')";
+        assert_eq!(complete_expression_span(script, 1).unwrap(), ("x <- 'α'; print(x)".into(), 1, 1, Some(3)));
+        assert_eq!(complete_expression_span(script, 3).unwrap(), ("print('끝')".into(), 3, 3, None));
     }
 
     #[test]

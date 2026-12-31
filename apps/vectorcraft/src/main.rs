@@ -835,6 +835,10 @@ Without a window (converting, scripting, the MCP server), use vectorcraft-cli:
 ";
 
 fn main() -> std::process::ExitCode {
+    #[cfg(windows)]
+    if let Some(status) = vectorcraft_ui_egui::r_interrupt_helper() {
+        return status;
+    }
     #[cfg(any(windows, target_os = "linux"))]
     let helper_args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     #[cfg(any(windows, target_os = "linux"))]
@@ -1034,6 +1038,12 @@ fn main() -> std::process::ExitCode {
         // One frame queued, not two: the canvas is rasterized on the CPU and the GPU only
         // composites it, so the window answers the pointer a frame sooner (#444).
         options.wgpu_options.surface = eframe::egui_wgpu::SurfaceConfig::LOW_LATENCY;
+        #[cfg(windows)]
+        {
+            // A modifier key can request a frame immediately before Enter. Avoid
+            // waiting for the next refresh before reading the rest of the chord.
+            options.wgpu_options.surface.present_mode = eframe::wgpu::PresentMode::AutoNoVsync;
+        }
         // Only adapters that can show the window, in the order `gpu` gives (#306, #502).
         if let eframe::egui_wgpu::WgpuSetup::CreateNew(create) = &mut options.wgpu_options.wgpu_setup {
             create.native_adapter_selector = Some(gpu::selector(power, displays, compositor, left_out.adapters.clone(), startup.clone()));
@@ -1164,6 +1174,7 @@ fn main() -> std::process::ExitCode {
                     app.graphics_adapter = Some("OpenGL (Windows 7 compatibility)".into());
                 }
                 app.custom_titlebar = custom_titlebar;
+                app.start_update_timer();
                 if let Some(port) = control_port {
                     let rx = control_server::start(port, cc.egui_ctx.clone());
                     app = app.with_control(rx).with_automation_roots(roots.clone());

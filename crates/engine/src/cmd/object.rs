@@ -2075,157 +2075,6 @@ fn set_bounds(s: &mut Session, p: &Value) -> Result<Value> {
     }
 }
 
-#[cfg(test)]
-mod linked_panel_tests {
-    use super::*;
-
-    #[test]
-    fn replacing_generated_group_contents_keeps_panel_identity_layout_and_label() {
-        let mut session = Session::new();
-        session.execute("file.new", &json!({"width": 600, "height": 400})).unwrap();
-        let first = session.execute("shape.rectangle", &json!({"x": 20, "y": 30, "width": 120, "height": 80})).unwrap()["id"].as_u64().unwrap();
-        session.execute("select.set", &json!({"ids": [first]})).unwrap();
-        let generated = session.execute("object.group", &json!({})).unwrap()["id"].as_u64().unwrap();
-        let label = session.execute("text.create", &json!({"x": 20, "y": 20, "text": "A"})).unwrap()["id"].as_u64().unwrap();
-        session.execute("select.set", &json!({"ids": [generated, label]})).unwrap();
-        let panel = session.execute("object.group", &json!({})).unwrap()["id"].as_u64().unwrap();
-        session.execute("object.setName", &json!({"id": panel, "name": "RVS_PANEL|A|plot_A"})).unwrap();
-        session.execute("object.move", &json!({"ids": [panel], "dx": 75, "dy": 45})).unwrap();
-        session.execute("object.scale", &json!({"ids": [panel], "sx": 125, "sy": 125})).unwrap();
-        let before = session.doc().unwrap().doc.oriented_bounds(&[NodeId(generated)], false).unwrap();
-        let position_before = session.doc().unwrap().doc.position(NodeId(panel));
-
-        let second = session.execute("shape.ellipse", &json!({"x": 300, "y": 250, "width": 40, "height": 30})).unwrap()["id"].as_u64().unwrap();
-        session.execute("select.set", &json!({"ids": [second]})).unwrap();
-        let source = session.execute("object.group", &json!({})).unwrap()["id"].as_u64().unwrap();
-        session.execute("object.replaceGroupContents", &json!({"target": generated, "source": source})).unwrap();
-
-        let document = &session.doc().unwrap().doc;
-        assert!(document.node(NodeId(panel)).is_some());
-        assert_eq!(document.node(NodeId(panel)).and_then(|node| node.name.as_deref()), Some("RVS_PANEL|A|plot_A"));
-        assert_eq!(document.position(NodeId(panel)), position_before, "the panel keeps its stacking position");
-        assert!(document.node(NodeId(source)).is_none());
-        let after = document.oriented_bounds(&[NodeId(generated)], false).unwrap();
-        assert_eq!(before, after);
-        let children = document.node(NodeId(panel)).unwrap().children().unwrap();
-        assert!(children.iter().any(|child| child.id == NodeId(generated)));
-        assert!(children.iter().any(|child| matches!(&child.kind, NodeKind::Text(text) if text.plain_text() == "A")));
-        assert_eq!(session.doc().unwrap().selection.objects.as_slice(), &[NodeId(generated)]);
-    }
-
-    #[test]
-    fn linked_panel_reflow_and_vector_scale_are_single_undoable_resizes() {
-        let mut session = Session::new();
-        session.execute("file.new", &json!({"width": 600, "height": 400})).unwrap();
-        let first = session.execute("shape.rectangle", &json!({"x": 20, "y": 30, "width": 120, "height": 80})).unwrap()["id"].as_u64().unwrap();
-        session.execute("select.set", &json!({"ids": [first]})).unwrap();
-        let generated = session.execute("object.group", &json!({})).unwrap()["id"].as_u64().unwrap();
-        let label = session.execute("text.create", &json!({"x": 20, "y": 15, "text": "A"})).unwrap()["id"].as_u64().unwrap();
-        session.execute("select.set", &json!({"ids": [generated, label]})).unwrap();
-        let panel = session.execute("object.group", &json!({})).unwrap()["id"].as_u64().unwrap();
-        let original_name = "RVS_PANEL|v2|A|706c6f745f41|100.000000|80.000000|reflow";
-        session.execute("object.setName", &json!({"id": panel, "name": original_name})).unwrap();
-        let original_position = session.doc().unwrap().doc.position(NodeId(panel));
-
-        let replacement = session.execute("shape.ellipse", &json!({"x": 300, "y": 250, "width": 30, "height": 20})).unwrap()["id"].as_u64().unwrap();
-        session.execute("select.set", &json!({"ids": [replacement]})).unwrap();
-        let source = session.execute("object.group", &json!({})).unwrap()["id"].as_u64().unwrap();
-        let reflow_name = "RVS_PANEL|v2|A|706c6f745f41|50.800000|25.400000|reflow";
-        session
-            .execute(
-                "object.resizeRPanel",
-                &json!({"panel": panel, "target": generated, "source": source, "width": 144, "height": 72, "panelName": reflow_name}),
-            )
-            .unwrap();
-        let doc = &session.doc().unwrap().doc;
-        let resized = doc.oriented_bounds(&[NodeId(generated)], false).unwrap().rect;
-        assert!((resized.width() - 144.0).abs() < 1e-8);
-        assert!((resized.height() - 72.0).abs() < 1e-8);
-        assert_eq!(doc.node(NodeId(panel)).and_then(|node| node.name.as_deref()), Some(reflow_name));
-        assert_eq!(doc.position(NodeId(panel)), original_position);
-        assert!(doc.node(NodeId(source)).is_none());
-        assert!(doc.node(NodeId(panel)).unwrap().children().unwrap().iter().any(|child| child.id == NodeId(label)));
-
-        let scale_name = "RVS_PANEL|v2|A|706c6f745f41|101.600000|50.800000|scale";
-        session
-            .execute("object.resizeRPanel", &json!({"panel": panel, "target": generated, "width": 288, "height": 144, "panelName": scale_name}))
-            .unwrap();
-        let doc = &session.doc().unwrap().doc;
-        let scaled = doc.oriented_bounds(&[NodeId(generated)], false).unwrap().rect;
-        assert!((scaled.width() - 288.0).abs() < 1e-8);
-        assert!((scaled.height() - 144.0).abs() < 1e-8);
-        assert_eq!(doc.node(NodeId(panel)).and_then(|node| node.name.as_deref()), Some(scale_name));
-        session.execute("edit.undo", &json!({})).unwrap();
-        let doc = &session.doc().unwrap().doc;
-        let undone = doc.oriented_bounds(&[NodeId(generated)], false).unwrap().rect;
-        assert!((undone.width() - 144.0).abs() < 1e-8);
-        assert_eq!(doc.node(NodeId(panel)).and_then(|node| node.name.as_deref()), Some(reflow_name));
-    }
-
-    #[test]
-    fn embedded_r_svg_round_trips_as_vector_source_and_expands_on_unlink() {
-        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="198pt" height="142pt" viewBox="0 0 198 142"><circle cx="42" cy="55" r="5" fill="#377eb8" fill-opacity="0.45"/><text x="20" y="25">Axis</text></svg>"##;
-        let mut session = Session::new();
-        session.execute("file.new", &json!({"width": 600, "height": 400})).unwrap();
-        let group =
-            session.execute("object.importRPlotSource", &json!({"svg": svg, "width": 198.0, "height": 142.0})).unwrap()["id"].as_u64().unwrap();
-        let child = session.doc().unwrap().doc.node(NodeId(group)).unwrap().children().unwrap()[0].id;
-        let doc = &session.doc().unwrap().doc;
-        let NodeKind::PlacedDocument(placed) = &doc.node(child).unwrap().kind else { panic!("expected embedded vector source") };
-        let source_key = placed.key.clone();
-        assert_eq!(doc.images.get(&placed.key).unwrap().bytes.as_slice(), svg.as_bytes());
-        assert_eq!(doc.layers[0].count(), 3);
-        let saved = vectorcraft_format::save_file(doc);
-        assert_eq!(session.execute("links.check", &json!({})).unwrap()["missing"], 0);
-        assert_eq!(session.execute("links.list", &json!({})).unwrap()["links"].as_array().map(Vec::len), Some(0));
-        let reopened = vectorcraft_format::load(&saved).unwrap();
-        let NodeKind::PlacedDocument(reopened_placed) = &reopened.node(child).unwrap().kind else { panic!("source lost on save") };
-        assert_eq!(reopened.images.get(&reopened_placed.key).unwrap().bytes.as_slice(), svg.as_bytes());
-        let mut expanded = reopened.with_placed_art().into_owned();
-        expanded.placed_as_groups();
-        assert!(expanded.node(child).is_some_and(|node| matches!(node.kind, NodeKind::Group { .. })));
-        let mut paths = 0;
-        let mut texts = 0;
-        expanded.node(child).unwrap().walk(&mut |node| match &node.kind {
-            NodeKind::Path { .. } => paths += 1,
-            NodeKind::Text(_) => texts += 1,
-            _ => {}
-        });
-        assert!(paths > 0 && texts > 0, "SVG export expansion must retain paths and live text");
-        let exported = vectorcraft_svg::export(&expanded, &Default::default());
-        assert!(exported.contains("<path") && exported.contains("<text"));
-        assert!(!exported.contains("<image"), "vector SVG export must not substitute the screen bitmap");
-        session.execute("links.embed", &json!({"ids": [child.0]})).unwrap();
-        assert!(matches!(session.doc().unwrap().doc.node(child).unwrap().kind, NodeKind::Group { .. }));
-        assert!(!session.doc().unwrap().doc.images.contains_key(&source_key));
-        session.execute("edit.undo", &json!({})).unwrap();
-        assert!(matches!(session.doc().unwrap().doc.node(child).unwrap().kind, NodeKind::PlacedDocument(_)));
-        assert!(session.doc().unwrap().doc.images.contains_key(&source_key));
-        session.execute("edit.redo", &json!({})).unwrap();
-        assert!(matches!(session.doc().unwrap().doc.node(child).unwrap().kind, NodeKind::Group { .. }));
-    }
-
-    #[test]
-    fn replacing_an_embedded_r_svg_drops_only_unused_source_bytes() {
-        let svg = |color: &str| {
-            format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="{color}"/></svg>"##)
-        };
-        let mut session = Session::new();
-        session.execute("file.new", &json!({"width": 100, "height": 100})).unwrap();
-        let first =
-            session.execute("object.importRPlotSource", &json!({"svg": svg("red"), "width": 40, "height": 20})).unwrap()["id"].as_u64().unwrap();
-        let second =
-            session.execute("object.importRPlotSource", &json!({"svg": svg("blue"), "width": 40, "height": 20})).unwrap()["id"].as_u64().unwrap();
-        assert_eq!(session.doc().unwrap().doc.images.len(), 2);
-        session.execute("object.replaceGroupContents", &json!({"target": first, "source": second})).unwrap();
-        assert_eq!(session.doc().unwrap().doc.images.len(), 1);
-        session.execute("edit.undo", &json!({})).unwrap();
-        assert_eq!(session.doc().unwrap().doc.images.len(), 2);
-        session.execute("edit.redo", &json!({})).unwrap();
-        assert_eq!(session.doc().unwrap().doc.images.len(), 1);
-    }
-}
-
 /// What `object.setBounds` does with its values ([`bounds_transform`]).
 enum Bounds {
     /// With anchors selected with Direct Selection: the objects and the box of the anchors that
@@ -2959,4 +2808,155 @@ fn set_live_shape(s: &mut Session, p: &Value) -> Result<Value> {
         Ok(())
     })?;
     ok()
+}
+
+#[cfg(test)]
+mod linked_panel_tests {
+    use super::*;
+
+    #[test]
+    fn replacing_generated_group_contents_keeps_panel_identity_layout_and_label() {
+        let mut session = Session::new();
+        session.execute("file.new", &json!({"width": 600, "height": 400})).unwrap();
+        let first = session.execute("shape.rectangle", &json!({"x": 20, "y": 30, "width": 120, "height": 80})).unwrap()["id"].as_u64().unwrap();
+        session.execute("select.set", &json!({"ids": [first]})).unwrap();
+        let generated = session.execute("object.group", &json!({})).unwrap()["id"].as_u64().unwrap();
+        let label = session.execute("text.create", &json!({"x": 20, "y": 20, "text": "A"})).unwrap()["id"].as_u64().unwrap();
+        session.execute("select.set", &json!({"ids": [generated, label]})).unwrap();
+        let panel = session.execute("object.group", &json!({})).unwrap()["id"].as_u64().unwrap();
+        session.execute("object.setName", &json!({"id": panel, "name": "RVS_PANEL|A|plot_A"})).unwrap();
+        session.execute("object.move", &json!({"ids": [panel], "dx": 75, "dy": 45})).unwrap();
+        session.execute("object.scale", &json!({"ids": [panel], "sx": 125, "sy": 125})).unwrap();
+        let before = session.doc().unwrap().doc.oriented_bounds(&[NodeId(generated)], false).unwrap();
+        let position_before = session.doc().unwrap().doc.position(NodeId(panel));
+
+        let second = session.execute("shape.ellipse", &json!({"x": 300, "y": 250, "width": 40, "height": 30})).unwrap()["id"].as_u64().unwrap();
+        session.execute("select.set", &json!({"ids": [second]})).unwrap();
+        let source = session.execute("object.group", &json!({})).unwrap()["id"].as_u64().unwrap();
+        session.execute("object.replaceGroupContents", &json!({"target": generated, "source": source})).unwrap();
+
+        let document = &session.doc().unwrap().doc;
+        assert!(document.node(NodeId(panel)).is_some());
+        assert_eq!(document.node(NodeId(panel)).and_then(|node| node.name.as_deref()), Some("RVS_PANEL|A|plot_A"));
+        assert_eq!(document.position(NodeId(panel)), position_before, "the panel keeps its stacking position");
+        assert!(document.node(NodeId(source)).is_none());
+        let after = document.oriented_bounds(&[NodeId(generated)], false).unwrap();
+        assert_eq!(before, after);
+        let children = document.node(NodeId(panel)).unwrap().children().unwrap();
+        assert!(children.iter().any(|child| child.id == NodeId(generated)));
+        assert!(children.iter().any(|child| matches!(&child.kind, NodeKind::Text(text) if text.plain_text() == "A")));
+        assert_eq!(session.doc().unwrap().selection.objects.as_slice(), &[NodeId(generated)]);
+    }
+
+    #[test]
+    fn linked_panel_reflow_and_vector_scale_are_single_undoable_resizes() {
+        let mut session = Session::new();
+        session.execute("file.new", &json!({"width": 600, "height": 400})).unwrap();
+        let first = session.execute("shape.rectangle", &json!({"x": 20, "y": 30, "width": 120, "height": 80})).unwrap()["id"].as_u64().unwrap();
+        session.execute("select.set", &json!({"ids": [first]})).unwrap();
+        let generated = session.execute("object.group", &json!({})).unwrap()["id"].as_u64().unwrap();
+        let label = session.execute("text.create", &json!({"x": 20, "y": 15, "text": "A"})).unwrap()["id"].as_u64().unwrap();
+        session.execute("select.set", &json!({"ids": [generated, label]})).unwrap();
+        let panel = session.execute("object.group", &json!({})).unwrap()["id"].as_u64().unwrap();
+        let original_name = "RVS_PANEL|v2|A|706c6f745f41|100.000000|80.000000|reflow";
+        session.execute("object.setName", &json!({"id": panel, "name": original_name})).unwrap();
+        let original_position = session.doc().unwrap().doc.position(NodeId(panel));
+
+        let replacement = session.execute("shape.ellipse", &json!({"x": 300, "y": 250, "width": 30, "height": 20})).unwrap()["id"].as_u64().unwrap();
+        session.execute("select.set", &json!({"ids": [replacement]})).unwrap();
+        let source = session.execute("object.group", &json!({})).unwrap()["id"].as_u64().unwrap();
+        let reflow_name = "RVS_PANEL|v2|A|706c6f745f41|50.800000|25.400000|reflow";
+        session
+            .execute(
+                "object.resizeRPanel",
+                &json!({"panel": panel, "target": generated, "source": source, "width": 144, "height": 72, "panelName": reflow_name}),
+            )
+            .unwrap();
+        let doc = &session.doc().unwrap().doc;
+        let resized = doc.oriented_bounds(&[NodeId(generated)], false).unwrap().rect;
+        assert!((resized.width() - 144.0).abs() < 1e-8);
+        assert!((resized.height() - 72.0).abs() < 1e-8);
+        assert_eq!(doc.node(NodeId(panel)).and_then(|node| node.name.as_deref()), Some(reflow_name));
+        assert_eq!(doc.position(NodeId(panel)), original_position);
+        assert!(doc.node(NodeId(source)).is_none());
+        assert!(doc.node(NodeId(panel)).unwrap().children().unwrap().iter().any(|child| child.id == NodeId(label)));
+
+        let scale_name = "RVS_PANEL|v2|A|706c6f745f41|101.600000|50.800000|scale";
+        session
+            .execute("object.resizeRPanel", &json!({"panel": panel, "target": generated, "width": 288, "height": 144, "panelName": scale_name}))
+            .unwrap();
+        let doc = &session.doc().unwrap().doc;
+        let scaled = doc.oriented_bounds(&[NodeId(generated)], false).unwrap().rect;
+        assert!((scaled.width() - 288.0).abs() < 1e-8);
+        assert!((scaled.height() - 144.0).abs() < 1e-8);
+        assert_eq!(doc.node(NodeId(panel)).and_then(|node| node.name.as_deref()), Some(scale_name));
+        session.execute("edit.undo", &json!({})).unwrap();
+        let doc = &session.doc().unwrap().doc;
+        let undone = doc.oriented_bounds(&[NodeId(generated)], false).unwrap().rect;
+        assert!((undone.width() - 144.0).abs() < 1e-8);
+        assert_eq!(doc.node(NodeId(panel)).and_then(|node| node.name.as_deref()), Some(reflow_name));
+    }
+
+    #[test]
+    fn embedded_r_svg_round_trips_as_vector_source_and_expands_on_unlink() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="198pt" height="142pt" viewBox="0 0 198 142"><circle cx="42" cy="55" r="5" fill="#377eb8" fill-opacity="0.45"/><text x="20" y="25">Axis</text></svg>"##;
+        let mut session = Session::new();
+        session.execute("file.new", &json!({"width": 600, "height": 400})).unwrap();
+        let group =
+            session.execute("object.importRPlotSource", &json!({"svg": svg, "width": 198.0, "height": 142.0})).unwrap()["id"].as_u64().unwrap();
+        let child = session.doc().unwrap().doc.node(NodeId(group)).unwrap().children().unwrap()[0].id;
+        let doc = &session.doc().unwrap().doc;
+        let NodeKind::PlacedDocument(placed) = &doc.node(child).unwrap().kind else { panic!("expected embedded vector source") };
+        let source_key = placed.key.clone();
+        assert_eq!(doc.images.get(&placed.key).unwrap().bytes.as_slice(), svg.as_bytes());
+        assert_eq!(doc.layers[0].count(), 3);
+        let saved = vectorcraft_format::save_file(doc);
+        assert_eq!(session.execute("links.check", &json!({})).unwrap()["missing"], 0);
+        assert_eq!(session.execute("links.list", &json!({})).unwrap()["links"].as_array().map(Vec::len), Some(0));
+        let reopened = vectorcraft_format::load(&saved).unwrap();
+        let NodeKind::PlacedDocument(reopened_placed) = &reopened.node(child).unwrap().kind else { panic!("source lost on save") };
+        assert_eq!(reopened.images.get(&reopened_placed.key).unwrap().bytes.as_slice(), svg.as_bytes());
+        let mut expanded = reopened.with_placed_art().into_owned();
+        expanded.placed_as_groups();
+        assert!(expanded.node(child).is_some_and(|node| matches!(node.kind, NodeKind::Group { .. })));
+        let mut paths = 0;
+        let mut texts = 0;
+        expanded.node(child).unwrap().walk(&mut |node| match &node.kind {
+            NodeKind::Path { .. } => paths += 1,
+            NodeKind::Text(_) => texts += 1,
+            _ => {}
+        });
+        assert!(paths > 0 && texts > 0, "SVG export expansion must retain paths and live text");
+        let exported = vectorcraft_svg::export(&expanded, &Default::default());
+        assert!(exported.contains("<path") && exported.contains("<text"));
+        assert!(!exported.contains("<image"), "vector SVG export must not substitute the screen bitmap");
+        session.execute("links.embed", &json!({"ids": [child.0]})).unwrap();
+        assert!(matches!(session.doc().unwrap().doc.node(child).unwrap().kind, NodeKind::Group { .. }));
+        assert!(!session.doc().unwrap().doc.images.contains_key(&source_key));
+        session.execute("edit.undo", &json!({})).unwrap();
+        assert!(matches!(session.doc().unwrap().doc.node(child).unwrap().kind, NodeKind::PlacedDocument(_)));
+        assert!(session.doc().unwrap().doc.images.contains_key(&source_key));
+        session.execute("edit.redo", &json!({})).unwrap();
+        assert!(matches!(session.doc().unwrap().doc.node(child).unwrap().kind, NodeKind::Group { .. }));
+    }
+
+    #[test]
+    fn replacing_an_embedded_r_svg_drops_only_unused_source_bytes() {
+        let svg = |color: &str| {
+            format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="{color}"/></svg>"##)
+        };
+        let mut session = Session::new();
+        session.execute("file.new", &json!({"width": 100, "height": 100})).unwrap();
+        let first =
+            session.execute("object.importRPlotSource", &json!({"svg": svg("red"), "width": 40, "height": 20})).unwrap()["id"].as_u64().unwrap();
+        let second =
+            session.execute("object.importRPlotSource", &json!({"svg": svg("blue"), "width": 40, "height": 20})).unwrap()["id"].as_u64().unwrap();
+        assert_eq!(session.doc().unwrap().doc.images.len(), 2);
+        session.execute("object.replaceGroupContents", &json!({"target": first, "source": second})).unwrap();
+        assert_eq!(session.doc().unwrap().doc.images.len(), 1);
+        session.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(session.doc().unwrap().doc.images.len(), 2);
+        session.execute("edit.redo", &json!({})).unwrap();
+        assert_eq!(session.doc().unwrap().doc.images.len(), 1);
+    }
 }
