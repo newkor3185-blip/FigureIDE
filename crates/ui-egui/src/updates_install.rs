@@ -398,8 +398,10 @@ fn overlay_windows_archive(archive_path: &Path, destination: &Path, version: &st
             return Err("The Windows update archive contains files outside the FigureIDE package folder.".into());
         }
         let relative = parts.as_path();
-        if relative.as_os_str().is_empty() || !safe_relative(relative, &relative.to_string_lossy()) {
-            if entry.is_dir() && relative.as_os_str().is_empty() {
+        // safe_relative above checks the original ZIP spelling. Rechecking a native
+        // Windows path as ZIP text would reject every nested license file.
+        if relative.as_os_str().is_empty() {
+            if entry.is_dir() {
                 continue;
             }
             return Err("The Windows update archive has an invalid application path.".into());
@@ -737,6 +739,37 @@ pub fn helper_arguments(args: &[std::ffi::OsString]) -> Option<Result<(), String
     Some(path.and_then(|path| finish_windows_update(&path)))
 }
 
+/// Run outside the installation tree. Windows locks the running executable,
+/// which otherwise prevents removing the backup after a successful restart.
+#[cfg(windows)]
+pub fn launch_windows_helper(plan: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let cache = plan.parent().ok_or("Missing update cache directory.")?;
+    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+    let helper = cache.join("figureide-update-helper.exe");
+    let pending = plan.with_extension("tmp.exe");
+    let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(&pending).map_err(|error| error.to_string())?;
+    let result = (|| -> std::io::Result<()> {
+        std::io::copy(&mut std::fs::File::open(executable)?, &mut output)?;
+        output.sync_all()?;
+        drop(output);
+        std::fs::rename(&pending, &helper)
+    })();
+    if let Err(error) = result {
+        // A leftover temporary copy is never used to launch an update.
+        let _ = std::fs::remove_file(&pending);
+        return Err(format!("Could not prepare the update helper: {error}"));
+    }
+    std::process::Command::new(helper)
+        .current_dir(cache)
+        .arg("--figureide-finish-windows-update")
+        .arg(plan)
+        .creation_flags(0x08000000)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("Could not start the FigureIDE update helper: {error}"))
+}
+
 #[cfg(windows)]
 fn finish_windows_update(path: &Path) -> Result<(), String> {
     let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
@@ -750,7 +783,8 @@ fn finish_windows_update(path: &Path) -> Result<(), String> {
     let archive = plan.archive.canonicalize().map_err(|error| error.to_string())?;
     if plan.plan_file.canonicalize().ok().as_deref() != Some(plan_path.as_path())
         || !plan_path.starts_with(&cache)
-        || executable.parent() != Some(root.as_path())
+        || executable != cache.join("figureide-update-helper.exe")
+        || craft_update::http::sha256_file(&executable)? != craft_update::http::sha256_file(&root.join("FigureIDE.exe"))?
         || plan.stage.parent() != Some(parent)
         || plan.backup.parent() != Some(parent)
         || plan.stage.file_name().and_then(|name| name.to_str()).is_none_or(|name| !name.starts_with(".figureide-update-stage-"))
@@ -775,14 +809,15 @@ fn finish_windows_update(path: &Path) -> Result<(), String> {
         }
         return Err(format!("Could not install the staged update ({error}); rollback: {rollback:?}"));
     }
-    let mut child = match std::process::Command::new(root.join("FigureIDE.exe")).arg("--figureide-confirm-update").arg(&plan.marker).spawn() {
-        Ok(child) => child,
-        Err(error) => {
-            rollback_windows(&root, &plan.backup)?;
-            let _ = launch_windows(&root);
-            return Err(format!("The updated FigureIDE could not start ({error}); the previous version was restored."));
-        }
-    };
+    let mut child =
+        match std::process::Command::new(root.join("FigureIDE.exe")).current_dir(&root).arg("--figureide-confirm-update").arg(&plan.marker).spawn() {
+            Ok(child) => child,
+            Err(error) => {
+                rollback_windows(&root, &plan.backup)?;
+                let _ = launch_windows(&root);
+                return Err(format!("The updated FigureIDE could not start ({error}); the previous version was restored."));
+            }
+        };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
         if plan.marker.is_file() {
@@ -1078,6 +1113,12 @@ mod tests {
         zip.finish().unwrap();
         let result = validate_windows_zip(&path, "0.2.0-beta.2");
         assert!(result.is_ok(), "{result:?}");
+        #[cfg(windows)]
+        {
+            let stage = temp.join("stage");
+            overlay_windows_archive(&path, &stage, "0.2.0-beta.2").unwrap();
+            assert_eq!(std::fs::read(stage.join("asset-licenses/test/LICENSE.txt")).unwrap(), b"test asset license");
+        }
         std::fs::remove_dir_all(temp).unwrap();
     }
 

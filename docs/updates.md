@@ -25,10 +25,11 @@ the release publisher.
 ## Installation support
 
 - **Windows x64:** Automatic replacement is available for the portable ZIP
-  distribution only. A separate FigureIDE helper waits for the app to exit,
-  stages and validates the archive, keeps a backup during replacement, and
-  relaunches the app. Installer or package-manager installations use the release
-  page for manual updates.
+  distribution only. FigureIDE prepares and validates a staged copy beside
+  the installation. A helper runs from the update cache so Windows can release
+  the old executable. It waits for the app to exit, swaps the folders, and
+  keeps a backup until the first frame of the new app is confirmed. Installer
+  or package-manager installations use the release page for manual updates.
 - **Linux x86_64:** Automatic replacement is available only for the portable
   `FigureIDE-Linux-x86_64` directory when its parent is writable. The helper
   stages a copy beside the current package, waits for FigureIDE to exit, swaps
@@ -48,6 +49,15 @@ and, where automatic replacement is supported, **Install and Restart**. Save
 documents and finish R, render or export operations before installing. If a
 package cannot be matched or safely replaced, use the official [FigureIDE
 releases page](https://github.com/newkor3185-blip/FigureIDE/releases).
+
+## Upgrading from an older Windows portable build
+
+If **Install and Restart** reports “The Windows update archive has an invalid
+application path” with a verified official ZIP, the installed updater may be
+rejecting nested license paths. The fix must first reach the installed app.
+Save work and close FigureIDE. Extract a [new portable release](https://github.com/newkor3185-blip/FigureIDE/releases)
+containing the fix into a separate writable folder and launch its FigureIDE.exe.
+Keep the old folder until you have checked any local projects and settings.
 
 ## Known limitations
 

@@ -235,7 +235,6 @@ fn start_install_linux(app: &mut VectorcraftApp, ctx: &egui::Context, release: R
 
 #[cfg(windows)]
 fn start_install(app: &mut VectorcraftApp, ctx: &egui::Context, release: Release, archive: PathBuf, sha256: String) {
-    use std::os::windows::process::CommandExt;
     if app.updates_rt.install_rx.is_some() {
         return;
     }
@@ -259,14 +258,7 @@ fn start_install(app: &mut VectorcraftApp, ctx: &egui::Context, release: Release
                 crate::updates_install::discard_windows_plan(&plan);
                 return Err("Save your documents and finish active operations before installing.".into());
             }
-            let executable = std::env::current_exe().map_err(|error| error.to_string())?;
-            match std::process::Command::new(executable).arg("--figureide-finish-windows-update").arg(&plan).creation_flags(0x08000000).spawn() {
-                Ok(_) => Ok(()),
-                Err(error) => {
-                    crate::updates_install::discard_windows_plan(&plan);
-                    Err(format!("Could not start the FigureIDE update helper: {error}"))
-                }
-            }
+            crate::updates_install::launch_windows_helper(&plan).inspect_err(|_| crate::updates_install::discard_windows_plan(&plan))
         }))
         .unwrap_or_else(|_| Err("The update installation failed unexpectedly.".into()));
         let _ = tx.send(result);
