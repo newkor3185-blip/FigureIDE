@@ -22,6 +22,7 @@ pub(super) fn show_source_editor(workspace: &mut Workspace, ui: &mut egui::Ui, h
             egui::Frame::new()
                 .fill(t.input)
                 .stroke(egui::Stroke::new(1.0, t.input_border))
+                .corner_radius(t.radius)
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical()
                         .id_salt(("scientific-r-script-scroll", active_id))
@@ -1156,7 +1157,7 @@ pub(super) fn show_script_tabs(app: &mut crate::VectorcraftApp, ui: &mut egui::U
                         let active = active_viewer.is_none() && active_id == id;
                         ui.push_id(("script-tab", id), |ui| {
                             let tab = egui::Frame::new()
-                                .fill(if active { t.input } else { t.tab_strip })
+                                .fill(if active { t.row_selected } else { t.panel_darker })
                                 .inner_margin(egui::Margin::symmetric(4, 2))
                                 .corner_radius(t.radius)
                                 .show(ui, |ui| {
@@ -1177,7 +1178,7 @@ pub(super) fn show_script_tabs(app: &mut crate::VectorcraftApp, ui: &mut egui::U
                                             app.scientific.active_viewer_tab = None;
                                             app.scientific.activate_script(id);
                                         }
-                                        if ui.small_button("x").on_hover_text(format!("Close {filename}")).clicked() {
+                                        if ui.add(egui::Button::new("×").frame(false).small()).on_hover_text(format!("Close {filename}")).clicked() {
                                             request_close_script(app, id);
                                         }
                                     });
@@ -1186,7 +1187,7 @@ pub(super) fn show_script_tabs(app: &mut crate::VectorcraftApp, ui: &mut egui::U
                                 if reveal_active {
                                     tab.response.scroll_to_me(Some(egui::Align::Center));
                                 }
-                                ui.painter().hline(tab.response.rect.x_range(), tab.response.rect.bottom() - 1.0, egui::Stroke::new(2.0, t.accent));
+                                super::workspace::tab_underline(ui, tab.response.rect);
                             }
                         });
                     }
@@ -1194,7 +1195,7 @@ pub(super) fn show_script_tabs(app: &mut crate::VectorcraftApp, ui: &mut egui::U
                         let active = active_viewer.as_deref() == Some(&name);
                         ui.push_id(("viewer-tab", &name), |ui| {
                             let tab = egui::Frame::new()
-                                .fill(if active { t.input } else { t.tab_strip })
+                                .fill(if active { t.row_selected } else { t.panel_darker })
                                 .inner_margin(egui::Margin::symmetric(4, 2))
                                 .corner_radius(t.radius)
                                 .show(ui, |ui| {
@@ -1217,7 +1218,7 @@ pub(super) fn show_script_tabs(app: &mut crate::VectorcraftApp, ui: &mut egui::U
                                         if response.clicked() {
                                             app.scientific.active_viewer_tab = Some(name.clone());
                                         }
-                                        if ui.small_button("x").on_hover_text(format!("Close {name}")).clicked() {
+                                        if ui.add(egui::Button::new("×").frame(false).small()).on_hover_text(format!("Close {name}")).clicked() {
                                             app.scientific.close_data_viewer(&name);
                                         }
                                     });
@@ -1226,7 +1227,7 @@ pub(super) fn show_script_tabs(app: &mut crate::VectorcraftApp, ui: &mut egui::U
                                 if reveal_active {
                                     tab.response.scroll_to_me(Some(egui::Align::Center));
                                 }
-                                ui.painter().hline(tab.response.rect.x_range(), tab.response.rect.bottom() - 1.0, egui::Stroke::new(2.0, t.accent));
+                                super::workspace::tab_underline(ui, tab.response.rect);
                             }
                         });
                     }

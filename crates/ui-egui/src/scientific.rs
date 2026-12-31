@@ -48,8 +48,6 @@ use self::source_editor::{
     go_to_plot_source, line_start_byte, navigate_source, request_close_script, run_current_expression, selected_code, show_close_script_prompt,
     show_script_encoding_prompt, show_script_tabs, show_source_editor,
 };
-#[cfg(test)]
-use self::status::show_status_indicator;
 use self::status::{RIndicator, r_indicator, workspace_status};
 pub(crate) use self::workspace::app_bar_rect_id;
 pub use self::workspace::show;

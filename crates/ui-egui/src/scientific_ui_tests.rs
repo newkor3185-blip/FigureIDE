@@ -268,6 +268,62 @@ fn r_workspace_empty_many_objects_and_filter() {
 }
 
 #[test]
+fn r_workspace_plot_zoom_preserves_preview_and_closes_on_clear() {
+    let mut h = harness(BottomTab::Plots, 420.0, 1.0, 0, true);
+    h.state_mut()
+        .scientific
+        .plot_history
+        .push("<svg xmlns='http://www.w3.org/2000/svg' width='80' height='40'><rect width='40' height='20'/></svg>".into());
+    h.run_steps(3);
+    h.get_by_label("Zoom").click_accesskit();
+    h.run_steps(4);
+    assert!(h.query_all_by_label("Plot preview").next().is_some());
+    assert_eq!(h.state().scientific.plot_history.len(), 1);
+    h.get_by_label("Clear").click_accesskit();
+    h.run_steps(4);
+    assert!(h.state().scientific.plot_history.is_empty());
+    assert!(h.query_by_label("No plots").is_some());
+}
+
+#[test]
+fn r_workspace_lower_tabs_keep_actions_reachable_at_compact_width() {
+    let mut h = harness(BottomTab::Console, 320.0, 1.0, 5, true);
+    h.state_mut().scientific.packages_loaded = true;
+    h.state_mut().scientific.packages =
+        vec![crate::r_session::RPackage { name: "LongPackageName".repeat(8), version: "1.0.0".into(), loaded: false }];
+    h.state_mut().scientific.console_history = vec!["print(1)".into(), "summary(mtcars)".into()];
+    for tab in BottomTab::ALL {
+        h.get_by_label(tab.label()).click_accesskit();
+        h.run_steps(3);
+        assert_eq!(h.state().ui.r_studio_tab, tab.key());
+        geometry(&h, 320.0);
+        if tab == BottomTab::History {
+            assert!(h.get_by_label("summary(mtcars)").rect().top() < h.get_by_label("print(1)").rect().top());
+            h.state_mut().scientific.history_filter = "nothing".into();
+            h.run_steps(2);
+            assert!(h.query_by_label("No matching commands.").is_some());
+            h.get_by_label("Clear").click_accesskit();
+            h.run_steps(2);
+            assert_eq!(h.query_all_by_label("Send to Editor").count(), 2);
+        }
+    }
+    h.get_by_label("Environment").click_accesskit();
+    h.run_steps(3);
+    h.state_mut().scientific.environment_filter = "numeric".into();
+    h.run_steps(2);
+    h.get_by_label("Clear").click_accesskit();
+    h.run_steps(2);
+    assert!(h.state().scientific.environment_filter.is_empty());
+    assert!(!h.state().scientific.confirm_environment_clear);
+    assert!(h.query_by_label("Clear All").is_none());
+    h.get_by_label("More…").click_accesskit();
+    h.run_steps(3);
+    for label in ["Save R Workspace", "Load R Workspace", "Import RData", "Check Dependencies", "Clear All"] {
+        assert!(h.query_by_label(label).is_some(), "{label}");
+    }
+}
+
+#[test]
 fn r_workspace_tabs_console_focus_and_canvas_commands() {
     let mut harness = harness(BottomTab::Console, 320.0, 1.0, 5, true);
     harness.get_by_label("Environment").click_accesskit();
@@ -360,6 +416,10 @@ fn r_workspace_stage1_selection_and_destructive_actions_are_distinct() {
             "selected entry has a full-row highlight"
         );
         if tab == BottomTab::Environment || tab == BottomTab::LinkedPanels {
+            if tab == BottomTab::Environment {
+                harness.get_by_label("More…").click_accesskit();
+                harness.run_steps(3);
+            }
             let destructive = if tab == BottomTab::Environment { "Clear All" } else { "Delete Artwork" };
             assert!(
                 harness.output().shapes.iter().any(|shape| match &shape.shape {
@@ -375,6 +435,10 @@ fn r_workspace_stage1_selection_and_destructive_actions_are_distinct() {
                     "variable rows use icon-only action buttons instead of visible text buttons"
                 );
             }
+        }
+        if tab == BottomTab::Environment {
+            harness.key_press(egui::Key::Escape);
+            harness.run_steps(3);
         }
         let measurements = geometry(&harness, 320.0);
         capture(&mut harness, tab, 320.0, 1.0, "selected-entry", &measurements);
@@ -589,16 +653,7 @@ fn r_workspace_stage3_toolbar_density_and_status() {
                 .build_ui_state(
                     |ui, app: &mut crate::VectorcraftApp| {
                         ui.painter().rect_filled(ui.max_rect(), 0.0, ui.visuals().panel_fill);
-                        let rect = ui
-                            .horizontal(|ui| {
-                                panel_caption(ui, "Source");
-                                if ui.small_button(if app.ui.r_studio_editor_maximized { "Restore editor" } else { "Maximize editor" }).clicked() {
-                                    app.ui.r_studio_editor_maximized = !app.ui.r_studio_editor_maximized;
-                                }
-                                show_status_indicator(app, ui);
-                            })
-                            .response
-                            .rect;
+                        let rect = workspace::source_toolbar(app, ui);
                         assert!(rect.height() < 150.0);
                         app.ui_fonts.frame(ui.ctx());
                         app.ui_fonts.finish(ui.ctx());
@@ -1440,7 +1495,7 @@ fn r_workspace_stage2_source_and_console_matrix() {
     h.run_steps(8);
     h.set_size(vec2(320.0, HEIGHT));
     h.run_steps(12);
-    let close = h.query_all_by_label("x").last().unwrap().rect();
+    let close = h.query_all_by_label("×").last().unwrap().rect();
     assert!(close.left() >= 0.0 && close.right() <= 320.0, "narrowing must reveal the active tab's close action: {close:?}");
     let measurements = measured_geometry(&h, 320.0, true);
     capture(&mut h, BottomTab::Console, 320.0, 1.0, "source-narrowed-active-tab", &measurements);

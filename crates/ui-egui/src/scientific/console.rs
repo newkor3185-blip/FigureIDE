@@ -13,8 +13,8 @@ pub(super) fn show_console(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) {
 }
 
 fn show_console_contents(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) {
-    ui.horizontal_wrapped(|ui| {
-        if ui.small_button("Clear console").on_hover_text("Clear transcript (Ctrl+L); keep R objects and history").clicked() {
+    super::workspace::toolbar(ui, |ui| {
+        if ui.button("Clear console").on_hover_text("Clear transcript (Ctrl+L); keep R objects and history").clicked() {
             clear_console_transcript(&mut app.scientific);
         }
         if let Some(cancel) = &app.scientific.cancel {
@@ -28,6 +28,9 @@ fn show_console_contents(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) {
             }
         }
         show_console_status(&app.scientific, ui);
+        if !app.scientific.execution_queue.is_empty() {
+            super::panel_caption(ui, format!("{} queued", app.scientific.execution_queue.len()));
+        }
     });
     ui.add_space(2.0);
     let t = crate::theme::Tokens::get(ui.ctx());
@@ -46,7 +49,7 @@ fn show_console_contents(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) {
         .fill(t.input)
         .stroke(egui::Stroke::new(1.0, t.input_border))
         .corner_radius(t.radius)
-        .inner_margin(egui::Margin::symmetric(4, 4));
+        .inner_margin(egui::Margin::symmetric(6, 4));
     let transcript = output_frame
         .show(ui, |ui| {
             let available = ui.available_height().max(0.0);

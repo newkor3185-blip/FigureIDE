@@ -194,19 +194,7 @@ pub(crate) fn show(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui, tall: f32
             (View::Panels, format!("Panels  {linked_count}"), "Manage linked panels in this document"),
             (View::Edit, "Edit plot".to_owned(), "Edit the selected graph"),
         ] {
-            let active = view == tab;
-            let text = egui::RichText::new(label).font(crate::theme::semibold(tokens.font_size)).color(if active {
-                tokens.text_strong
-            } else {
-                tokens.text_dim
-            });
-            let button =
-                egui::Button::new(text).fill(if active { tokens.row_selected } else { tokens.panel_darker }).stroke(egui::Stroke::NONE).truncate();
-            let response = ui.add_sized([width, 30.0], button.selected(active)).on_hover_text(hint);
-            if active {
-                let rect = response.rect.shrink2(egui::vec2(5.0, 1.0));
-                ui.painter().line_segment([rect.left_bottom(), rect.right_bottom()], egui::Stroke::new(2.0, tokens.accent));
-            }
+            let response = super::workspace::tab_button(ui, &label, view == tab, width).on_hover_text(hint);
             if response.clicked() {
                 view = tab;
             }
@@ -215,14 +203,7 @@ pub(crate) fn show(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui, tall: f32
     app.scientific.graph_view = view;
     ui.add_space(4.0);
     if view == View::Plots && (!app.scientific.plots.is_empty() || !app.scientific.graph_filter.is_empty()) {
-        ui.horizontal(|ui| {
-            let filter = &mut app.scientific.graph_filter;
-            let width = (ui.available_width() - 60.0).max(40.0);
-            ui.add(egui::TextEdit::singleline(filter).hint_text("Find plot by name or type").desired_width(width));
-            if ui.add_enabled(!filter.is_empty(), egui::Button::new("Clear")).clicked() {
-                filter.clear();
-            }
-        });
+        super::workspace::search_field(ui, &mut app.scientific.graph_filter, "Find plot by name or type");
         ui.add_space(3.0);
     }
     let mut jump = None;

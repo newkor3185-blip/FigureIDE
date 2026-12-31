@@ -961,7 +961,7 @@ impl RSession {
     pub(crate) fn help_text(&mut self, topic: &str) -> Result<String, String> {
         let topic = serde_json::to_string(topic).map_err(|error| format!("Could not encode R help topic: {error}"))?;
         let code = format!(
-            "local({{ topic <- {topic}; file <- utils::help(topic); if (!length(file)) stop('No installed documentation for this topic'); text <- tools::Rd2txt(utils:::.getHelpFile(file)); cat(substr(text, 1L, 40000L)) }})"
+            "local({{ topic <- {topic}; file <- utils::help(topic); if (!length(file)) stop('No installed documentation for this topic'); text <- tools::Rd2txt(utils:::.getHelpFile(file), options = list(underline_titles = FALSE)); cat(substr(text, 1L, 40000L)) }})"
         );
         let result = self.execute(&code)?;
         result.error.map_or(Ok(result.output), Err)
@@ -2519,6 +2519,7 @@ mod tests {
         let packages = session.packages().unwrap();
         assert!(packages.iter().any(|package| package.name == "base" && package.loaded));
         let help = session.help_text("mean").unwrap();
+        assert!(!help.contains('\u{8}'), "GUI help must not contain terminal overstrikes");
         assert!(help.to_lowercase().contains("arithmetic") || help.to_lowercase().contains("mean"));
         let value = session.execute("6 * 7").unwrap();
         assert!(value.output.contains("42"));
