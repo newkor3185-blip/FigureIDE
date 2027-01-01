@@ -200,6 +200,8 @@ fn push_flag(fields: &mut Vec<String>, key: &str, value: Option<bool>) {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct GraphStyle {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub axis_insets_mm: Option<[f64; 2]>,
     pub axis_x_line_mm: Option<f64>,
     pub axis_y_line_mm: Option<f64>,
     pub axis_x_visible: Option<bool>,
@@ -283,6 +285,9 @@ impl GraphStyle {
     }
 
     pub(super) fn validate(&self) -> Result<(), String> {
+        if self.axis_insets_mm.is_some_and(|v| v.iter().any(|x| !x.is_finite() || !(0.0..=200.0).contains(x))) {
+            return Err("Axis offsets must be between 0 and 200 mm".into());
+        }
         for (name, value) in [
             ("X tick text", self.tick_x_pt),
             ("Y tick text", self.tick_y_pt),
@@ -432,6 +437,8 @@ impl GraphStyle {
             details.append_wire(prefix, &mut fields);
         }
         for (key, value) in [
+            ("inset.left", self.axis_insets_mm.map(|v| v[0])),
+            ("inset.bottom", self.axis_insets_mm.map(|v| v[1])),
             ("plot.subtitle.size", self.subtitle_pt),
             ("plot.caption.size", self.caption_pt),
             ("strip.text.size", self.strip_text_pt),

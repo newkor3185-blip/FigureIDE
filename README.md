@@ -32,16 +32,16 @@ Watch FigureIDE in action — from R/ggplot2 visualization to scientific figure 
 
 Find currently published packages on the [GitHub Releases page](https://github.com/newkor3185-blip/FigureIDE/releases).
 **Upgrading from v0.3.0 or earlier on Windows?** Save your work, close FigureIDE, and
-extract the v0.3.1 ZIP into a new writable folder. Start the new `FigureIDE.exe` and
+extract the v0.3.2 ZIP into a new writable folder. Start the new `FigureIDE.exe` and
 check your projects before removing the old folder. Older updaters may reject valid
-archive paths. See the [v0.3.1 release notes](docs/releases/figureide-v0.3.1.md).
+archive paths. See the [v0.3.2 release notes](docs/releases/figureide-v0.3.2.md).
 
-| Platform | Package | v0.3.1 asset |
+| Platform | Package | v0.3.2 asset |
 |---|---|---|
-| Windows x64 | Portable ZIP | `FigureIDE-v0.3.1-Windows-x64.zip` |
-| Linux x86_64 | Portable tar.gz | `FigureIDE-v0.3.1-Linux-x86_64.tar.gz` |
-| macOS Apple Silicon | App ZIP | `FigureIDE-v0.3.1-macOS-AppleSilicon.zip` |
-| macOS Intel | App ZIP | `FigureIDE-v0.3.1-macOS-Intel.zip` |
+| Windows x64 | Portable ZIP | `FigureIDE-v0.3.2-Windows-x64.zip` |
+| Linux x86_64 | Portable tar.gz | `FigureIDE-v0.3.2-Linux-x86_64.tar.gz` |
+| macOS Apple Silicon | App ZIP | `FigureIDE-v0.3.2-macOS-AppleSilicon.zip` |
+| macOS Intel | App ZIP | `FigureIDE-v0.3.2-macOS-Intel.zip` |
 
 All four packages include `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`, `ASSETS.md`, dependency
 license notices, and bundled asset license texts. Verify downloads with the release's `SHA256SUMS`.
@@ -71,7 +71,7 @@ A **project** is a directory; an individual editable **figure** is a `.fide` fil
 
 ## Install (Windows)
 
-1. Open [Releases](https://github.com/newkor3185-blip/FigureIDE/releases) and download the latest Windows x64 portable ZIP. The v0.3.1 filename is `FigureIDE-v0.3.1-Windows-x64.zip`.
+1. Open [Releases](https://github.com/newkor3185-blip/FigureIDE/releases) and download the latest Windows x64 portable ZIP. The v0.3.2 filename is `FigureIDE-v0.3.2-Windows-x64.zip`.
 2. Extract it to a local folder and start `FigureIDE.exe`.
 3. R is optional. Install it separately only if you want to run analysis scripts, manage an R workspace, or re-render R-linked figures. Vector editing, saving `.fide` files, and ordinary SVG/PDF export work without R.
 
@@ -150,7 +150,7 @@ does not validate GPU acceleration. See [Linux validation and limitations](docs/
 for the exact checks and outstanding items.
 
 Download the latest Linux x86_64 portable tar.gz from [Releases](https://github.com/newkor3185-blip/FigureIDE/releases).
-The v0.3.1 filename is `FigureIDE-v0.3.1-Linux-x86_64.tar.gz`. Extract it
+The v0.3.2 filename is `FigureIDE-v0.3.2-Linux-x86_64.tar.gz`. Extract it
 and run `./FigureIDE`. The manually run [FigureIDE Linux workflow](.github/workflows/figureide-linux-release.yml)
 also keeps a development archive as an Actions artifact. To build locally on Ubuntu or a compatible
 x86_64 Linux system, install the compiler and native development headers:

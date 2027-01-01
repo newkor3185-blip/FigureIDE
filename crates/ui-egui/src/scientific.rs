@@ -17,6 +17,7 @@ pub(crate) mod graph_tab;
 mod inspector;
 pub(crate) mod linked_plot_protection;
 mod linked_plots;
+mod panel_style;
 mod plot_history;
 mod plot_registry;
 pub(crate) mod project;
@@ -48,8 +49,6 @@ use self::source_editor::{
     go_to_plot_source, line_start_byte, navigate_source, request_close_script, run_current_expression, selected_code, show_close_script_prompt,
     show_script_encoding_prompt, show_script_tabs, show_source_editor,
 };
-#[cfg(test)]
-use self::status::show_status_indicator;
 use self::status::{RIndicator, r_indicator, workspace_status};
 pub(crate) use self::workspace::app_bar_rect_id;
 pub use self::workspace::show;
@@ -221,7 +220,16 @@ fn is_graph_tab_request(key: &str) -> bool {
     matches!(key, "plots" | "linked" | "linked_panels" | "graph")
 }
 
-fn focus_graph_tab(app: &mut crate::VectorcraftApp) {
+fn focus_graph_tab(app: &mut crate::VectorcraftApp, key: &str) {
+    if key == "plots" {
+        app.scientific.graph_filter.clear();
+    }
+    app.scientific.graph_view = match key {
+        "plots" => graph_tab::View::Plots,
+        "linked" | "linked_panels" => graph_tab::View::Panels,
+        _ if selected_linked_panel(app).is_some() => graph_tab::View::Edit,
+        _ => graph_tab::View::Plots,
+    };
     app.scientific.enabled = true;
     if let Err(error) = app.run("window.panel.activate", serde_json::json!({"panel": "graph"})) {
         app.scientific.r_status = format!("Could not open Graph tab: {error}");
@@ -377,7 +385,11 @@ pub struct Workspace {
     environment_filter: String,
     selected_object: Option<String>,
     selected_plot: Option<String>,
-    last_selected_linked_panel: Option<u64>,
+    panel_style: panel_style::Settings,
+    keep_plot_list: bool,
+    graph_view: graph_tab::View,
+    graph_filter: String,
+    last_selected_linked_panel: Option<(u64, u64)>,
     source_origins: HashMap<String, SourceOrigin>,
     viewer: Option<(String, crate::r_session::DataPage)>,
     viewer_start: usize,
@@ -564,6 +576,10 @@ impl Workspace {
             environment_filter: String::new(),
             selected_object: None,
             selected_plot: None,
+            panel_style: Default::default(),
+            keep_plot_list: false,
+            graph_view: graph_tab::View::Plots,
+            graph_filter: String::new(),
             last_selected_linked_panel: None,
             source_origins: HashMap::new(),
             viewer: None,
@@ -932,7 +948,7 @@ pub(crate) fn configure_workspace(app: &mut crate::VectorcraftApp, params: &serd
     }
     if graph_requested {
         app.ui.r_studio_tab = BottomTab::Console.key().into();
-        focus_graph_tab(app);
+        focus_graph_tab(app, params.get("rTab").and_then(serde_json::Value::as_str).unwrap_or("graph"));
     }
     Ok(())
 }
@@ -1133,6 +1149,17 @@ pub(crate) fn run_command(app: &mut crate::VectorcraftApp, id: &str, p: &serde_j
             run_selection_or_current_expression(&mut app.scientific);
             Ok(Value::Null)
         }
+        "r.useScriptFolder" => {
+            let folder = script_folder(&app.scientific);
+            match folder.and_then(|path| serde_json::to_string(&path).map_err(|e| e.to_string())) {
+                Ok(path) => {
+                    app.scientific.enabled = true;
+                    run_r(&mut app.scientific, format!("base::setwd({path})"), false);
+                    Ok(Value::Null)
+                }
+                Err(e) => Err(e),
+            }
+        }
         "r.source" => {
             if app.scientific.active_viewer_tab.is_some() {
                 return Some(Ok(Value::Null));
@@ -1147,6 +1174,8 @@ pub(crate) fn run_command(app: &mut crate::VectorcraftApp, id: &str, p: &serde_j
             source_active_script(&mut app.scientific);
             Ok(Value::Null)
         }
+        "r.plots.style" => panel_style::apply(app, p),
+        "r.plots.arrange" => linked_plots::arrange(app, p.get("columns").and_then(Value::as_u64).unwrap_or(2)).map(|_| Value::Null),
         "r.plots.updateSelected" => {
             if app.scientific.running {
                 return Some(Err("R is already running".into()));
@@ -1226,7 +1255,7 @@ pub(crate) fn run_command(app: &mut crate::VectorcraftApp, id: &str, p: &serde_j
             };
             if is_graph_tab_request(key) {
                 app.ui.r_studio_tab = BottomTab::Console.key().into();
-                focus_graph_tab(app);
+                focus_graph_tab(app, key);
                 return Some(Ok(json!({"tab": "graph"})));
             }
             let Some(tab) = BottomTab::ALL.into_iter().find(|tab| tab.key() == key) else {
@@ -1275,6 +1304,15 @@ pub(crate) fn command_enabled(app: &crate::VectorcraftApp, id: &str) -> Option<b
         "r.script.save" | "r.script.saveAs" => app.scientific.active_viewer_tab.is_none() && !app.scientific.scripts.is_empty(),
         "r.script.close" => app.scientific.active_viewer_tab.is_some() || !app.scientific.scripts.is_empty(),
         "r.run" => app.scientific.active_viewer_tab.is_none() && app.scientific.execution_queue.len() < MAX_QUEUE_CAPACITY,
+        "r.useScriptFolder" => script_folder(&app.scientific).is_ok(),
+        "r.plots.style" => !app.scientific.running && app.session.active().is_some_and(|doc| app.scientific.has_linked_panels(doc.uid)),
+        "r.plots.arrange" => {
+            !app.scientific.running
+                && app
+                    .session
+                    .active()
+                    .is_some_and(|doc| app.scientific.linked_panels.iter().filter(|panel| panel.document_uid == doc.uid).count() >= 2)
+        }
         "r.source" => app.scientific.active_viewer_tab.is_none() && !app.scientific.running,
         "r.plots.updateSelected" | "r.plots.updateAll" | "r.session.restart" | "r.environment.importRData" => !app.scientific.running,
         "r.environment.resolveImport" => !app.scientific.running && app.scientific.pending_rdata_import.is_some(),
@@ -1337,10 +1375,12 @@ fn panel_entry(ui: &mut egui::Ui, selected: bool, contents: impl FnOnce(&mut egu
     egui::Frame::new()
         .inner_margin(R_PANEL_ENTRY_PADDING)
         .corner_radius(tokens.radius)
-        .fill(if selected { tokens.row_selected } else { tokens.panel })
-        .stroke(if selected { egui::Stroke::new(1.0, tokens.accent) } else { egui::Stroke::NONE })
+        .fill(if selected { tokens.row_selected } else { tokens.panel_darker })
+        .stroke(egui::Stroke::new(1.0, if selected { tokens.accent } else { tokens.divider }))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 5.0;
+            ui.spacing_mut().button_padding = egui::vec2(7.0, 3.0);
             contents(ui);
         });
     ui.add_space(R_PANEL_ENTRY_GAP);
@@ -1806,6 +1846,19 @@ fn open_script_path(app: &mut crate::VectorcraftApp, path: &str) {
     }
 }
 
+fn script_folder(workspace: &Workspace) -> Result<std::path::PathBuf, String> {
+    if workspace.running || !workspace.execution_queue.is_empty() {
+        return Err("Wait for R to finish".into());
+    }
+    let path = workspace
+        .active_script()
+        .and_then(|doc| doc.path.as_deref())
+        .filter(|_| workspace.active_viewer_tab.is_none())
+        .ok_or("Save the script first")?;
+    let absolute = std::path::absolute(path).map_err(|e| e.to_string())?;
+    absolute.parent().map(std::path::Path::to_owned).ok_or_else(|| "No script folder".into())
+}
+
 fn install_script_document(app: &mut crate::VectorcraftApp, path: &str, bytes: Vec<u8>, script: String, format: ScriptFormat) {
     log_script_import_diagnostics(path, &bytes, &script, format);
     if let Some(existing) = app.scientific.scripts.iter().find(|open| open.path.as_deref().is_some_and(|open_path| same_script_path(open_path, path)))
@@ -1822,6 +1875,8 @@ fn install_script_document(app: &mut crate::VectorcraftApp, path: &str, bytes: V
         document.path = Some(path.to_owned());
         document.saved_bytes = Some(bytes);
         document.source_format = format;
+        document.pending_cursor_index = Some(0);
+        document.pending_reveal_index = Some(0);
     }
     app.scientific.r_status = format!("Opened {path}");
 }
@@ -3070,7 +3125,10 @@ fn poll_messages(app: &mut crate::VectorcraftApp) {
             Err(error) => {
                 app.scientific.console_error = true;
                 app.scientific.r_status = format!("Plot render failed; existing artwork was kept: {error}");
-                if let PanelAction::Refresh { panel_id, .. } | PanelAction::Relink { panel_id, .. } = &action {
+                if let PanelAction::Graph { panel_id, .. } = &action {
+                    append_console_output(&mut app.scientific, &format!("Graph {panel_id}: {error}\n"));
+                }
+                if let PanelAction::Refresh { panel_id, .. } | PanelAction::Relink { panel_id, .. } | PanelAction::Graph { panel_id, .. } = &action {
                     app.scientific.panel_states.insert(*panel_id, LinkedPanelState::Error);
                 }
             }
@@ -3431,6 +3489,17 @@ mod tests {
     }
 
     #[test]
+    fn script_folder_requires_a_saved_idle_script() {
+        let mut app = crate::VectorcraftApp::new(vectorcraft_engine::Session::new(), Default::default());
+        app.scientific.new_script();
+        assert!(super::script_folder(&app.scientific).is_err());
+        app.scientific.active_script_mut().unwrap().path = Some("my files/test.R".into());
+        assert_eq!(super::script_folder(&app.scientific).unwrap(), std::env::current_dir().unwrap().join("my files"));
+        app.scientific.running = true;
+        assert!(super::script_folder(&app.scientific).is_err());
+    }
+
+    #[test]
     fn opening_a_duplicate_path_activates_the_existing_script_instead_of_adding_a_tab() {
         let mut app = crate::VectorcraftApp::new(vectorcraft_engine::Session::new(), Default::default());
         let contents = std::sync::Arc::new(std::sync::Mutex::new(b"data <- 42\n".to_vec()));
@@ -3440,12 +3509,15 @@ mod tests {
         open_script_path(&mut app, path);
         assert_eq!(app.scientific.scripts.len(), 2);
         let opened_id = app.scientific.active_script_id;
+        assert_eq!(app.scientific.active_script_mut().unwrap().pending_cursor_index.take(), Some(0));
+        assert_eq!(app.scientific.active_script_mut().unwrap().pending_reveal_index.take(), Some(0));
         assert_eq!(app.scientific.active_script().map(|script| script.text.as_str()), Some("data <- 42\n"));
         app.scientific.new_script();
         let duplicate_path = if cfg!(windows) { "c:/VECTORCRAFT-TEST-PATH/analysis.r" } else { "C:/vectorcraft-test-path/analysis.R" };
         open_script_path(&mut app, duplicate_path);
         assert_eq!(app.scientific.scripts.len(), 3);
         assert_eq!(app.scientific.active_script_id, opened_id);
+        assert_eq!(app.scientific.active_script().unwrap().pending_cursor_index, None);
         let duplicate_path = path.replace('\\', "/");
         open_script_path(&mut app, &duplicate_path);
         assert_eq!(app.scientific.scripts.len(), 3);

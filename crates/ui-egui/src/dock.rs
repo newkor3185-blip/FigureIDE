@@ -23,11 +23,7 @@ pub(crate) fn panel_body(app: &mut VectorcraftApp, ui: &mut Ui, id: &str, width:
                 );
             }
             Some(DockTab::Graph) => {
-                widgets::panel_scroll(
-                    ui,
-                    egui::ScrollArea::vertical().id_salt("graph-flyout").max_height(tall).min_scrolled_height(tall).auto_shrink([false, true]),
-                    |ui| crate::scientific::graph_tab::show(app, ui),
-                );
+                crate::scientific::graph_tab::show(app, ui, tall);
             }
             Some(DockTab::Layers) => {
                 ui.set_max_height(tall);

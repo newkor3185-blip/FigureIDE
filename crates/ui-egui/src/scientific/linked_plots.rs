@@ -17,10 +17,33 @@ fn linked_panel_entries(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) {
         if panel_action(ui, "Update All", !app.scientific.running && !linked.is_empty(), false).clicked() {
             update_all_panels(app);
         }
+        super::panel_style::show(app, ui, !linked.is_empty());
+        let enabled = !app.scientific.running && linked.len() >= 2;
+        ui.add_enabled_ui(enabled, |ui| {
+            ui.menu_button("Arrange", |ui| {
+                ui.label("Active artboard · keep sizes");
+                for n in 1..=linked.len().min(8) {
+                    if ui.button(format!("{n} column{}", if n == 1 { "" } else { "s" })).clicked() {
+                        if let Err(error) = app.run("r.plots.arrange", serde_json::json!({"columns": n})) {
+                            app.status(error);
+                        }
+                        ui.close();
+                    }
+                }
+            });
+        });
     });
     if linked.is_empty() {
         panel_caption(ui, "No linked plot panels in this document.");
         return;
+    }
+    if !app.scientific.session_active
+        && app.scientific.resolve_project_rdata_path().is_some()
+        && panel_action(ui, "Restore R workspace", !app.scientific.running, false)
+            .on_hover_text("Load the saved objects from this trusted project to reconnect plots")
+            .clicked()
+    {
+        super::restore_project_rdata_action(app);
     }
     let plot_names: Vec<_> = app.scientific.plots.iter().map(|plot| plot.variable.clone()).collect();
     let object_names: Vec<_> = app.scientific.objects.iter().map(|object| object.variable.clone()).collect();
@@ -49,8 +72,13 @@ fn linked_panel_entries(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) {
             panel_caption(ui, format!("{:.1} x {:.1} mm | {}", panel.width_mm, panel.height_mm, panel.resize_mode.as_str()));
             ui.horizontal_wrapped(|ui| {
                 if panel_action(ui, "Select / Focus", true, false).clicked() {
-                    let _ = app.run("select.set", serde_json::json!({"ids": [panel.panel_id]}));
-                    app.scientific.selected_plot = Some(panel.r_variable.clone());
+                    match app.run("select.set", serde_json::json!({"ids": [panel.panel_id]})) {
+                        Ok(_) => {
+                            app.scientific.selected_plot = Some(panel.r_variable.clone());
+                            app.scientific.graph_view = super::graph_tab::View::Edit;
+                        }
+                        Err(error) => app.scientific.r_status = format!("Could not select panel: {error}"),
+                    }
                 }
                 if panel_action(ui, "Go to Source", true, false).clicked() {
                     app.scientific.selected_plot = Some(panel.r_variable.clone());
@@ -168,6 +196,12 @@ pub(super) fn apply_rendered_plot(app: &mut crate::VectorcraftApp, rendered: Ren
                 children.iter().any(|child| matches!(&child.kind, vectorcraft_doc::NodeKind::PlacedDocument(p) if p.key.starts_with("rvs-svg-")))
             },
         );
+    // Updating a series of panels should not activate the inspector for each new selection.
+    let previous_selection = if matches!(action, PanelAction::Graph { .. }) && matches!(app.scientific.graph_view, super::graph_tab::View::Panels) {
+        app.session.active().map(|state| state.selection.objects.iter().map(|id| id.0).collect::<Vec<_>>())
+    } else {
+        None
+    };
     let generated_id = match if hybrid { import_hybrid_group(app, &svg, width_mm, height_mm) } else { import_svg_group(app, &svg) } {
         Ok(id) => id,
         Err(error) => {
@@ -253,6 +287,11 @@ pub(super) fn apply_rendered_plot(app: &mut crate::VectorcraftApp, rendered: Ren
         }
         PanelAction::Create { .. } => {}
     }
+    if let Some(ids) = previous_selection
+        && let Err(e) = app.run("select.set", serde_json::json!({"ids":ids}))
+    {
+        app.status(e);
+    }
 }
 
 fn apply_reflow(
@@ -294,6 +333,7 @@ fn apply_reflow(
         link.resize_mode = ResizeMode::Reflow;
         link.graph_style = panel.graph_style;
     }
+    app.scientific.panel_states.insert(panel_id, super::LinkedPanelState::Connected);
     app.scientific.observed_panel_sizes.insert((panel.document_uid, panel_id), (width_mm, height_mm));
     app.scientific.pending_mouse_resize.remove(&(panel.document_uid, panel_id));
     app.scientific.r_status = format!("Reflowed {variable} to {width_mm:.1} x {height_mm:.1} mm");
@@ -441,6 +481,10 @@ fn create_rendered_plot(
     let marked_ms = started.elapsed().as_secs_f64() * 1000.0;
     app.run("select.set", serde_json::json!({"ids": [panel_id]}))?;
     app.scientific.observed_panel_sizes.insert((document_uid, panel_id), (width_mm, height_mm));
+    if app.scientific.keep_plot_list && matches!(app.scientific.graph_view, super::graph_tab::View::Plots) {
+        app.scientific.last_selected_linked_panel = Some((document_uid, panel_id));
+        app.scientific.selected_plot = Some(variable.to_owned());
+    }
     app.scientific.linked_panels.push(metadata);
     #[cfg(test)]
     if std::env::var_os("RVS_UMAP_PROFILE_STAGES").is_some() {
@@ -515,6 +559,51 @@ fn rectangles_overlap(a: vectorcraft_geom::Rect, b: vectorcraft_geom::Rect) -> b
     a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0
 }
 
+pub(super) fn arrange(app: &mut crate::VectorcraftApp, columns: u64) -> Result<(), String> {
+    if app.scientific.running {
+        return Err("Wait for R to finish".into());
+    }
+    if !(1..=8).contains(&columns) {
+        return Err("Choose between 1 and 8 columns".into());
+    }
+    super::restore_linked_panels(app);
+    let state = app.session.doc().map_err(|e| e.to_string())?;
+    let boards = &state.doc.artboards;
+    let board = boards.get(crate::panels::artboards::selected(app, boards.len())).ok_or("Select an artboard")?.rect;
+    let mut items = Vec::new();
+    for panel in app.scientific.linked_panels.iter().filter(|p| p.document_uid == state.uid) {
+        let bounds = bounds_of(app, panel.panel_id).ok_or("Cannot measure a linked panel")?;
+        if board.contains(bounds.center()) {
+            items.push((panel.panel_id, bounds));
+        }
+    }
+    if items.len() < 2 {
+        return Err("Place at least two linked panels on this artboard".into());
+    }
+    items.sort_by_key(|item| item.0);
+    let cols = (columns as usize).min(items.len());
+    let rows = items.len().div_ceil(cols);
+    let width = items.iter().map(|(_, b)| b.width()).fold(0.0, f64::max);
+    let height = items.iter().map(|(_, b)| b.height()).fold(0.0, f64::max);
+    let gap = GRAPH_PLACEMENT_GAP;
+    let inset_x = (board.width() - (width + gap) * cols as f64 + gap) / 2.0;
+    let inset_y = (board.height() - (height + gap) * rows as f64 + gap) / 2.0;
+    if !inset_x.is_finite() || !inset_y.is_finite() || inset_x < 0.0 || inset_y < 0.0 {
+        return Err("Grid does not fit. Change the column count or reduce panel sizes.".into());
+    }
+    let scope = app.session.begin_undo_scope().ok_or("No active document")?;
+    let result = items.iter().enumerate().try_for_each(|(i, (id, b))| {
+        let dx = board.x0 + inset_x + (i % cols) as f64 * (width + gap) - b.x0;
+        let dy = board.y0 + inset_y + (i / cols) as f64 * (height + gap) - b.y0;
+        if dx.abs() > 1e-6 || dy.abs() > 1e-6 {
+            app.run("object.move", serde_json::json!({"ids":[id],"dx":dx,"dy":dy}))?;
+        }
+        Ok(())
+    });
+    app.session.end_undo_scope(scope, result.is_err());
+    result
+}
+
 fn bounds_of(app: &crate::VectorcraftApp, id: u64) -> Option<vectorcraft_geom::Rect> {
     app.session.doc().ok()?.doc.bounds_of(&[vectorcraft_doc::NodeId(id)], false)
 }
@@ -528,6 +617,46 @@ mod tests {
     use super::apply_rendered_plot;
     use super::{GRAPH_PLACEMENT_GAP, GRAPH_PLACEMENT_MARGIN, bounds_of, find_graph_placement};
     use crate::scientific::{PanelAction, RenderedPlot};
+
+    #[test]
+    fn arrange_centers_panels_and_undo_restores_both() {
+        let mut app = crate::VectorcraftApp::new(vectorcraft_engine::Session::new(), Default::default());
+        app.run("file.new", json!({"width":400,"height":200})).unwrap();
+        app.scientific.keep_plot_list = true;
+        for label in ["A", "B"] {
+            apply_rendered_plot(
+                &mut app,
+                RenderedPlot {
+                    variable: label.into(),
+                    svg: "<svg xmlns='http://www.w3.org/2000/svg' width='100pt' height='60pt'><rect width='100' height='60' fill='white'/></svg>"
+                        .into(),
+                    plots: Vec::new(),
+                    action: PanelAction::Create { label: label.into(), width_mm: 35.0, height_mm: 21.0 },
+                },
+            );
+        }
+        let ids = app.scientific.linked_panels.iter().map(|p| p.panel_id).collect::<Vec<_>>();
+        assert_eq!(app.scientific.last_selected_linked_panel.unwrap().1, ids[1]);
+        let positions = |app: &crate::VectorcraftApp| ids.iter().map(|id| bounds_of(app, *id).unwrap()).collect::<Vec<_>>();
+        let before = positions(&app);
+        assert!(app.run("r.plots.arrange", json!({"columns":0})).is_err());
+        app.run("r.plots.arrange", json!({"columns":2})).unwrap();
+        let after = positions(&app);
+        assert_ne!(before, after);
+        assert!((after[0].y0 - after[1].y0).abs() < 1e-6);
+        assert!((after[0].x0 + after[1].x1 - 400.0).abs() < 1e-6);
+        app.run("edit.undo", json!({})).unwrap();
+        assert_eq!(positions(&app), before);
+        assert!(app.run("r.plots.style", json!({})).is_err(), "offline plots need R for axis styling");
+        let result = app.run("r.plots.style", json!({"fonts":false,"align":false,"label_size":15})).unwrap();
+        assert_eq!(result["panels"], 2);
+        let styled = positions(&app);
+        for (old, new) in before.iter().zip(&styled) {
+            assert!(new.height() > old.height());
+        }
+        app.run("edit.undo", json!({})).unwrap();
+        assert_eq!(positions(&app), before);
+    }
 
     #[test]
     fn automatic_graph_placement_is_row_major_and_uses_actual_obstacle_bounds() {

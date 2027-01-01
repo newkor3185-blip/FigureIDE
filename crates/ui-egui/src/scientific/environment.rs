@@ -147,7 +147,7 @@ pub(super) fn show_environment(app: &mut crate::VectorcraftApp, ui: &mut egui::U
 fn show_environment_entries(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) {
     let query = app.scientific.environment_filter.to_lowercase();
     let objects: Vec<_> = app.scientific.objects.iter().filter(|item| item.variable.to_lowercase().contains(&query)).cloned().collect();
-    ui.horizontal_wrapped(|ui| {
+    super::workspace::toolbar(ui, |ui| {
         ui.strong("Global Environment");
         panel_caption(
             ui,
@@ -157,111 +157,124 @@ fn show_environment_entries(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) 
         if panel_action(ui, "Refresh", !app.scientific.running, false).clicked() {
             refresh_environment(&mut app.scientific);
         }
-        if panel_action(ui, "Save R Workspace", !app.scientific.running, false).clicked()
-            && let Err(err) = app.run("r.workspace.save", serde_json::json!({}))
-        {
-            app.status(format!("Save R Workspace failed: {err}"));
-        }
-        if panel_action(ui, "Load R Workspace", !app.scientific.running, false).clicked()
-            && let Err(err) = app.run("r.workspace.load", serde_json::json!({}))
-        {
-            app.status(format!("Load R Workspace failed: {err}"));
-        }
-        if app.scientific.resolve_project_rdata_path().is_some() && panel_action(ui, "Restore R Workspace", !app.scientific.running, false).clicked()
-        {
-            super::restore_project_rdata_action(app);
-        }
-        if panel_action(ui, "Import RData", !app.scientific.running, false).clicked() {
-            crate::picks::button(app, import_rdata_dialog);
-        }
-        if panel_action(ui, "Check Dependencies", !app.scientific.running, false).clicked() {
-            let _ = app.run("r.environment.diagnostics", serde_json::json!({}));
-        }
-        if panel_action(ui, "Clear All", !app.scientific.running, true).clicked() {
-            app.scientific.confirm_environment_clear = true;
-        }
+        let menu = ui.button("More…").on_hover_text("Save, load or import workspace data and check dependencies");
+        egui::Popup::menu(&menu).show(|ui| {
+            ui.set_min_width(160.0);
+            if panel_action(ui, "Save R Workspace", !app.scientific.running, false).clicked()
+                && let Err(err) = app.run("r.workspace.save", serde_json::json!({}))
+            {
+                app.status(format!("Save R Workspace failed: {err}"));
+            }
+            if panel_action(ui, "Load R Workspace", !app.scientific.running, false).clicked()
+                && let Err(err) = app.run("r.workspace.load", serde_json::json!({}))
+            {
+                app.status(format!("Load R Workspace failed: {err}"));
+            }
+            if app.scientific.resolve_project_rdata_path().is_some()
+                && panel_action(ui, "Restore R Workspace", !app.scientific.running, false).clicked()
+            {
+                super::restore_project_rdata_action(app);
+            }
+            if panel_action(ui, "Import RData", !app.scientific.running, false).clicked() {
+                crate::picks::button(app, import_rdata_dialog);
+            }
+            if panel_action(ui, "Check Dependencies", !app.scientific.running, false).clicked()
+                && let Err(error) = app.run("r.environment.diagnostics", serde_json::json!({}))
+            {
+                app.status(error);
+            }
+            ui.separator();
+            if panel_action(ui, "Clear All", !app.scientific.running && !app.scientific.objects.is_empty(), true)
+                .on_hover_text("Remove all R objects, including those hidden by the filter")
+                .clicked()
+            {
+                app.scientific.confirm_environment_clear = true;
+            }
+        });
     });
-    ui.add(egui::TextEdit::singleline(&mut app.scientific.environment_filter).desired_width(ui.available_width()).hint_text("Filter objects"));
-    if let Some(pending) = app.scientific.pending_rdata_import.clone() {
-        ui.group(|ui| {
-            let file_name = std::path::Path::new(&pending.file_path).file_name().and_then(|f| f.to_str()).unwrap_or(&pending.file_path);
-            let n_total = pending.total_objects;
-            let n_coll = pending.collisions.len();
-            ui.horizontal_wrapped(|ui| {
-                ui.strong("Import RData:");
-                ui.label(format!("{file_name} ({n_total} objects, {n_coll} collision(s))"));
-                if panel_action(ui, "Overwrite", !app.scientific.running, true).clicked() {
-                    resolve_rdata_import(app, crate::r_session::ImportCollisionPolicy::Overwrite);
-                }
-                if panel_action(ui, "Skip", !app.scientific.running, false).clicked() {
-                    resolve_rdata_import(app, crate::r_session::ImportCollisionPolicy::Skip);
-                }
-                if panel_action(ui, "Cancel", !app.scientific.running, false).clicked() {
-                    cancel_rdata_import(&mut app.scientific);
+    super::workspace::search_field(ui, &mut app.scientific.environment_filter, "Filter objects");
+    egui::ScrollArea::vertical().id_salt("r-environment-objects").auto_shrink([false, false]).show(ui, |ui| {
+        if let Some(pending) = app.scientific.pending_rdata_import.clone() {
+            ui.group(|ui| {
+                let file_name = std::path::Path::new(&pending.file_path).file_name().and_then(|f| f.to_str()).unwrap_or(&pending.file_path);
+                let n_total = pending.total_objects;
+                let n_coll = pending.collisions.len();
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong("Import RData:");
+                    ui.label(format!("{file_name} ({n_total} objects, {n_coll} collision(s))"));
+                    if panel_action(ui, "Overwrite", !app.scientific.running, true).clicked() {
+                        resolve_rdata_import(app, crate::r_session::ImportCollisionPolicy::Overwrite);
+                    }
+                    if panel_action(ui, "Skip", !app.scientific.running, false).clicked() {
+                        resolve_rdata_import(app, crate::r_session::ImportCollisionPolicy::Skip);
+                    }
+                    if panel_action(ui, "Cancel", !app.scientific.running, false).clicked() {
+                        cancel_rdata_import(&mut app.scientific);
+                    }
+                });
+                if !pending.collisions.is_empty() {
+                    let preview = pending.collisions.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
+                    let suffix = if pending.collisions.len() > 5 { "..." } else { "" };
+                    panel_caption(ui, format!("Collisions: {preview}{suffix}"));
                 }
             });
-            if !pending.collisions.is_empty() {
-                let preview = pending.collisions.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
-                let suffix = if pending.collisions.len() > 5 { "..." } else { "" };
-                panel_caption(ui, format!("Collisions: {preview}{suffix}"));
-            }
-        });
-    }
-    if app.scientific.confirm_environment_clear {
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Clear all objects from .GlobalEnv?");
-            if panel_action(ui, "Confirm", true, true).clicked() {
-                app.scientific.confirm_environment_clear = false;
-                clear_environment(&mut app.scientific);
-            }
-            if panel_action(ui, "Cancel", true, false).clicked() {
-                app.scientific.confirm_environment_clear = false;
-            }
-        });
-    }
-    if let Some(name) = app.scientific.confirm_object_remove.clone() {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(format!("Remove {name} from R?"));
-            if panel_action(ui, "Confirm Remove", true, true).clicked() {
-                app.scientific.confirm_object_remove = None;
-                remove_environment_object(&mut app.scientific, name);
-            }
-            if panel_action(ui, "Cancel", true, false).clicked() {
-                app.scientific.confirm_object_remove = None;
-            }
-        });
-    }
-    if objects.is_empty() {
-        panel_caption(ui, if query.is_empty() { "No objects in the global environment." } else { "No matching objects." });
-    }
+        }
+        if app.scientific.confirm_environment_clear {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Clear all objects from .GlobalEnv?");
+                if panel_action(ui, "Confirm", true, true).clicked() {
+                    app.scientific.confirm_environment_clear = false;
+                    clear_environment(&mut app.scientific);
+                }
+                if panel_action(ui, "Cancel", true, false).clicked() {
+                    app.scientific.confirm_environment_clear = false;
+                }
+            });
+        }
+        if let Some(name) = app.scientific.confirm_object_remove.clone() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("Remove {name} from R?"));
+                if panel_action(ui, "Confirm Remove", true, true).clicked() {
+                    app.scientific.confirm_object_remove = None;
+                    remove_environment_object(&mut app.scientific, name);
+                }
+                if panel_action(ui, "Cancel", true, false).clicked() {
+                    app.scientific.confirm_object_remove = None;
+                }
+            });
+        }
+        if objects.is_empty() {
+            panel_caption(ui, if query.is_empty() { "No objects in the global environment." } else { "No matching objects." });
+        }
 
-    let previous_item_spacing = ui.spacing().item_spacing.y;
-    ui.spacing_mut().item_spacing.y = 0.0;
+        let previous_item_spacing = ui.spacing().item_spacing.y;
+        ui.spacing_mut().item_spacing.y = 0.0;
 
-    let table_left = ui.cursor().min.x;
-    let available_width = ui.available_width();
-    let preferred_name_width = load_environment_name_column_width(ui.ctx());
-    let mut cols = EnvironmentTableColumns::compute(table_left, available_width, preferred_name_width);
+        let table_left = ui.cursor().min.x;
+        let available_width = ui.available_width();
+        let preferred_name_width = load_environment_name_column_width(ui.ctx());
+        let mut cols = EnvironmentTableColumns::compute(table_left, available_width, preferred_name_width);
 
-    if let Some(resized_name_width) = show_environment_table_header(ui, &cols) {
-        let clamped = resized_name_width.clamp(cols.min_name_width, cols.max_name_width);
-        save_environment_name_column_width(ui.ctx(), clamped);
-        cols = EnvironmentTableColumns::compute(table_left, available_width, clamped);
-    }
+        if let Some(resized_name_width) = show_environment_table_header(ui, &cols) {
+            let clamped = resized_name_width.clamp(cols.min_name_width, cols.max_name_width);
+            save_environment_name_column_width(ui.ctx(), clamped);
+            cols = EnvironmentTableColumns::compute(table_left, available_width, clamped);
+        }
 
-    let mut global_row_index = 0usize;
-    for category in ["Data", "Values", "Functions"] {
-        let section: Vec<_> = objects.iter().filter(|object| object.category == category).collect();
-        let open = show_environment_category_row(ui, &cols, category, section.len());
-        if open {
-            for object in section {
-                show_environment_object_row(app, ui, &cols, object, global_row_index);
-                global_row_index = global_row_index.saturating_add(1);
+        let mut global_row_index = 0usize;
+        for category in ["Data", "Values", "Functions"] {
+            let section: Vec<_> = objects.iter().filter(|object| object.category == category).collect();
+            let open = show_environment_category_row(ui, &cols, category, section.len());
+            if open {
+                for object in section {
+                    show_environment_object_row(app, ui, &cols, object, global_row_index);
+                    global_row_index = global_row_index.saturating_add(1);
+                }
             }
         }
-    }
 
-    ui.spacing_mut().item_spacing.y = previous_item_spacing;
+        ui.spacing_mut().item_spacing.y = previous_item_spacing;
+    });
 }
 
 fn show_environment_table_header(ui: &mut egui::Ui, cols: &EnvironmentTableColumns) -> Option<f32> {
@@ -576,7 +589,7 @@ fn show_environment_object_row(
                 RowActionKind::PlotRegistry => {
                     app.scientific.selected_object = Some(object.variable.clone());
                     app.scientific.selected_plot = Some(object.variable.clone());
-                    super::focus_graph_tab(app);
+                    super::focus_graph_tab(app, "plots");
                 }
                 RowActionKind::Remove => {
                     app.scientific.confirm_object_remove = Some(object.variable.clone());
@@ -587,90 +600,123 @@ fn show_environment_object_row(
 }
 
 pub(super) fn show_history(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) {
-    ui.horizontal(|ui| {
-        ui.heading("R History");
-        ui.add(egui::TextEdit::singleline(&mut app.scientific.history_filter).hint_text("Search history"));
-    });
+    super::workspace::search_field(ui, &mut app.scientific.history_filter, "Search history");
     let filter = app.scientific.history_filter.to_lowercase();
     let history = app.scientific.console_history.clone();
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        for command in history.into_iter().filter(|command| command.to_lowercase().contains(&filter)) {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(&command).monospace());
-                if ui.button("Copy").clicked() {
-                    ui.ctx().copy_text(command.clone());
-                }
-                if ui.button("Send to Editor").clicked()
-                    && let Some(script) = app.scientific.active_script_mut()
-                {
-                    if !script.text.ends_with('\n') {
-                        script.text.push('\n');
+        let mut matches = history.into_iter().rev().filter(|command| filter.is_empty() || command.to_lowercase().contains(&filter)).peekable();
+        if matches.peek().is_none() {
+            panel_caption(ui, if filter.is_empty() { "Commands entered in Console will appear here." } else { "No matching commands." });
+        }
+        for command in matches {
+            super::panel_entry(ui, false, |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(&command).monospace()).wrap());
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Copy").clicked() {
+                        ui.ctx().copy_text(command.clone());
                     }
-                    script.text.push_str(&command);
-                }
-                if ui.add_enabled(!app.scientific.running, egui::Button::new("Run")).clicked() {
-                    record_history(&mut app.scientific, &command);
-                    append_console_code(&mut app.scientific, &command);
-                    run_r(&mut app.scientific, command.clone(), false);
-                }
+                    if ui.button("Send to Editor").clicked()
+                        && let Some(script) = app.scientific.active_script_mut()
+                    {
+                        if !script.text.ends_with('\n') {
+                            script.text.push('\n');
+                        }
+                        script.text.push_str(&command);
+                    }
+                    if ui.add_enabled(!app.scientific.running, egui::Button::new("Run")).clicked() {
+                        record_history(&mut app.scientific, &command);
+                        append_console_code(&mut app.scientific, &command);
+                        run_r(&mut app.scientific, command.clone(), false);
+                    }
+                });
             });
         }
     });
 }
 
 pub(super) fn show_help(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) {
-    ui.horizontal(|ui| {
-        ui.heading("R Help");
-        ui.add(egui::TextEdit::singleline(&mut app.scientific.help_query).hint_text("Function or topic"));
-        if ui.add_enabled(!app.scientific.running, egui::Button::new("Search Help")).clicked() {
+    let input = super::workspace::search_field(ui, &mut app.scientific.help_query, "Function or topic");
+    let has_topic = !app.scientific.help_query.trim().is_empty();
+    let submit = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    super::workspace::toolbar(ui, |ui| {
+        let enabled = has_topic && !app.scientific.running;
+        if ui.add_enabled(enabled, egui::Button::new("Search Help")).clicked() || (submit && enabled) {
             request_help(&mut app.scientific);
         }
-        if ui.button("Open in browser").clicked() && !app.scientific.help_query.trim().is_empty() {
+        if ui.add_enabled(has_topic, egui::Button::new("Open in browser")).clicked() {
             let topic = app.scientific.help_query.trim();
             let url = format!("https://rdrr.io/search?q={}", url_encode(topic));
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
         }
     });
-    ui.label(&app.scientific.r_status);
+    if app.scientific.running || app.scientific.help_text.is_empty() {
+        panel_caption(ui, &app.scientific.r_status);
+    }
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        ui.label(egui::RichText::new(&app.scientific.help_text).monospace());
+        let t = crate::theme::Tokens::get(ui.ctx());
+        egui::Frame::new().fill(t.input).inner_margin(8).corner_radius(t.radius).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            let text = app.scientific.help_text.trim();
+            if let Some((title, body)) = text.split_once('\n') {
+                ui.label(egui::RichText::new(title.trim()).font(crate::theme::semibold(t.font_size + 2.0)).color(t.text_strong));
+                crate::widgets::divider(ui);
+                ui.add(egui::Label::new(egui::RichText::new(body.trim_start_matches(['\r', '\n'])).monospace()).wrap());
+            } else {
+                ui.label(text);
+            }
+        });
     });
 }
 
 pub(super) fn show_packages(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) {
-    ui.horizontal(|ui| {
-        ui.heading("R Packages");
-        ui.add(egui::TextEdit::singleline(&mut app.scientific.package_filter).hint_text("Filter packages"));
+    super::workspace::toolbar(ui, |ui| {
+        ui.strong(format!("{} packages", app.scientific.packages.len()));
         if ui.add_enabled(!app.scientific.running, egui::Button::new("Refresh")).clicked() {
             request_packages(&mut app.scientific);
         }
     });
+    super::workspace::search_field(ui, &mut app.scientific.package_filter, "Filter packages");
     let query = app.scientific.package_filter.to_lowercase();
-    let packages = app.scientific.packages.clone();
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        for package in packages.into_iter().filter(|package| package.name.to_lowercase().contains(&query)) {
-            let name = package.name;
-            let version = package.version;
-            let loaded = package.loaded;
+    let matches: Vec<_> = app.scientific.packages.iter().filter(|p| query.is_empty() || p.name.to_lowercase().contains(&query)).collect();
+    if matches.is_empty() && !app.scientific.running {
+        panel_caption(ui, if query.is_empty() { "Package list has not been loaded." } else { "No matching packages." });
+    }
+    let mut load = None;
+    let mut help = None;
+    let t = crate::theme::Tokens::get(ui.ctx());
+    let row_height = ui.spacing().interact_size.y.max(26.0);
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, row_height, matches.len(), |ui, range| {
+        for package in matches.get(range).unwrap_or_default() {
             ui.horizontal(|ui| {
-                ui.label(&name);
-                ui.label(version);
-                ui.label(if loaded { "Loaded" } else { "Installed" });
-                if !loaded && ui.add_enabled(!app.scientific.running, egui::Button::new("Load")).clicked() {
-                    let command = format!("library({:?})", name);
-                    record_history(&mut app.scientific, &command);
-                    append_console_code(&mut app.scientific, &command);
-                    run_r(&mut app.scientific, command, false);
+                ui.set_height(row_height);
+                ui.add_space(5.0);
+                let name_width = (ui.available_width() - 178.0).max(36.0);
+                ui.allocate_ui_with_layout(egui::vec2(name_width, row_height), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_width(name_width);
+                    ui.add(egui::Label::new(egui::RichText::new(&package.name).strong()).truncate()).on_hover_text(&package.name);
+                });
+                ui.add_sized([54.0, row_height], egui::Label::new(egui::RichText::new(&package.version).color(t.text_dim)).truncate())
+                    .on_hover_text(&package.version);
+                if package.loaded {
+                    ui.add_sized([53.0, row_height], egui::Label::new(egui::RichText::new("Loaded").color(t.accent)));
+                } else if ui.add_enabled(!app.scientific.running, egui::Button::new("Load").min_size(egui::vec2(53.0, 22.0))).clicked() {
+                    load = Some(package.name.clone());
                 }
                 if ui.button("Help").clicked() {
-                    app.scientific.help_query = name.clone();
-                    app.ui.r_studio_tab = BottomTab::Help.key().into();
-                    request_help(&mut app.scientific);
+                    help = Some(package.name.clone());
                 }
             });
         }
     });
-    if app.scientific.packages.is_empty() && !app.scientific.running {
-        ui.label("Package list has not been loaded.");
+    if let Some(name) = load {
+        let command = format!("library({name:?})");
+        record_history(&mut app.scientific, &command);
+        append_console_code(&mut app.scientific, &command);
+        run_r(&mut app.scientific, command, false);
+    }
+    if let Some(name) = help {
+        app.scientific.help_query = name;
+        app.ui.r_studio_tab = BottomTab::Help.key().into();
+        request_help(&mut app.scientific);
     }
 }

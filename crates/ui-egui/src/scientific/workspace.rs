@@ -1,7 +1,7 @@
 use super::{
-    BottomTab, RMessage, WorkspaceGeometry, append_console_output, detect_r, observe_selected_panel_resize, panel_caption, poll_messages,
-    request_packages, restore_linked_panels, selected_linked_panel, show_close_script_prompt, show_console, show_environment, show_help,
-    show_history, show_packages, show_plot_history, show_script_encoding_prompt, show_script_tabs, show_source_editor, status::show_status_indicator,
+    BottomTab, RMessage, WorkspaceGeometry, append_console_output, detect_r, observe_selected_panel_resize, poll_messages, request_packages,
+    restore_linked_panels, selected_linked_panel, show_close_script_prompt, show_console, show_environment, show_help, show_history, show_packages,
+    show_plot_history, show_script_encoding_prompt, show_script_tabs, show_source_editor, status::show_status_indicator,
 };
 
 pub fn show(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) {
@@ -12,11 +12,11 @@ pub fn show(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) {
     restore_linked_panels(app);
     poll_messages(app);
     let selected_panel = selected_linked_panel(app);
-    let selected_panel_id = selected_panel.as_ref().map(|panel| panel.panel_id);
+    let selected_panel_id = selected_panel.as_ref().map(|panel| (panel.document_uid, panel.panel_id));
     if app.scientific.last_selected_linked_panel != selected_panel_id {
         if let Some(panel) = selected_panel {
             app.scientific.selected_plot = Some(panel.r_variable);
-            super::focus_graph_tab(app);
+            super::focus_graph_tab(app, "graph");
         }
         app.scientific.last_selected_linked_panel = selected_panel_id;
     }
@@ -58,22 +58,13 @@ pub fn show(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.x = 0.0;
         geometry.workspace = Some(
             ui.allocate_ui_with_layout(egui::vec2(left_width, pane_height), egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.spacing_mut().item_spacing = spacing;
+                ui.spacing_mut().item_spacing = egui::vec2(5.0, 4.0);
                 show_script_tabs(app, ui);
-                let header_rect = ui
-                    .horizontal(|ui| {
-                        panel_caption(ui, if app.scientific.active_viewer_tab.is_some() { "Data Viewer" } else { "Source" });
-                        if ui.small_button(if app.ui.r_studio_editor_maximized { "Restore editor" } else { "Maximize editor" }).clicked() {
-                            app.ui.r_studio_editor_maximized = !app.ui.r_studio_editor_maximized;
-                        }
-                        show_status_indicator(app, ui);
-                    })
-                    .response
-                    .rect;
+                let header_rect = source_toolbar(app, ui);
                 if geometry.toolbar.is_none() {
                     geometry.toolbar = Some(header_rect);
                 }
-                let budget = (ui.available_height() - R_SPLITTER_SIZE - 2.0 * spacing.y).max(0.0);
+                let budget = (ui.available_height() - R_SPLITTER_SIZE - 2.0 * ui.spacing().item_spacing.y).max(0.0);
                 let (min_editor, max_editor) = editor_limits(budget);
                 let height = if app.ui.r_studio_editor_maximized {
                     ui.available_height().max(0.0)
@@ -210,56 +201,136 @@ fn resized_pane(ui: &egui::Ui, response: &egui::Response, horizontal: bool, curr
     value.map(|v| v.clamp(min, max))
 }
 
-pub(super) fn show_bottom_tabs(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) {
+/// Shared chrome for the R panes. Keep the code editor's line spacing local.
+pub(super) fn toolbar(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui)) -> egui::Rect {
     let t = crate::theme::Tokens::get(ui.ctx());
-    let active = BottomTab::from_key(&app.ui.r_studio_tab);
-    let strip_frame = egui::Frame::new().fill(t.tab_strip).inner_margin(egui::Margin::symmetric(4, 2)).corner_radius(egui::CornerRadius {
-        nw: t.radius,
-        ne: t.radius,
-        sw: 0,
-        se: 0,
-    });
-    let strip_rect = strip_frame
+    egui::Frame::new()
+        .fill(t.panel)
+        .corner_radius(t.radius)
+        .inner_margin(egui::Margin::symmetric(6, 4))
         .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(4.0, 2.0);
-                for tab in BottomTab::ALL {
-                    let mut label = tab.label().to_owned();
-                    if tab == BottomTab::Console && app.scientific.console_error {
-                        label.push_str("  !");
-                    }
-                    let is_active = active == tab;
-                    let text = if is_active {
-                        egui::RichText::new(&label).size(t.font_size).strong().color(t.text_strong)
-                    } else {
-                        egui::RichText::new(&label).size(t.font_size).color(t.text_dim)
-                    };
-                    let response = ui.selectable_label(is_active, text).on_hover_text(tab.label());
-                    if is_active {
-                        let r = response.rect;
-                        ui.painter().hline(r.x_range(), r.bottom(), egui::Stroke::new(2.0, t.accent));
-                    }
-                    if response.clicked() {
-                        app.ui.r_studio_tab = tab.key().to_owned();
-                        if tab == BottomTab::Console {
-                            app.scientific.console_error = false;
-                            app.scientific.console_scroll_at_bottom = true;
-                            app.scientific.pending_console_focus = true;
-                        }
-                    }
-                }
-            });
+            ui.set_min_width(ui.available_width());
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+            ui.spacing_mut().button_padding = egui::vec2(7.0, 3.0);
+            ui.spacing_mut().interact_size.y = 23.0;
+            ui.horizontal_wrapped(body);
         })
         .response
-        .rect;
-    ui.painter().hline(strip_rect.x_range(), strip_rect.bottom(), egui::Stroke::new(1.0, t.border));
-    ui.add_space(2.0);
-    let active = BottomTab::from_key(&app.ui.r_studio_tab);
-    if active == BottomTab::Console {
-        show_console(app, ui);
-        return;
+        .rect
+}
+
+pub(super) fn tab_button(ui: &mut egui::Ui, label: &str, active: bool, width: f32) -> egui::Response {
+    let t = crate::theme::Tokens::get(ui.ctx());
+    let text = egui::RichText::new(label).font(crate::theme::semibold(t.font_size)).color(if active { t.text_strong } else { t.text_dim });
+    let button =
+        egui::Button::new(text).selected(active).fill(if active { t.row_selected } else { t.panel_darker }).stroke(egui::Stroke::NONE).truncate();
+    let response = ui.add_sized([width, 29.0], button);
+    if active {
+        tab_underline(ui, response.rect);
     }
-    egui::ScrollArea::vertical().id_salt("scientific-r-lower-panes").max_height(ui.available_height()).auto_shrink([false, false]).show(ui, |ui| {
+    response
+}
+
+pub(super) fn tab_underline(ui: &egui::Ui, rect: egui::Rect) {
+    let t = crate::theme::Tokens::get(ui.ctx());
+    let rect = rect.shrink2(egui::vec2(5.0, 1.0));
+    ui.painter().line_segment([rect.left_bottom(), rect.right_bottom()], egui::Stroke::new(2.0, t.accent));
+}
+
+pub(super) fn search_field(ui: &mut egui::Ui, query: &mut String, hint: &str) -> egui::Response {
+    ui.horizontal(|ui| {
+        let width = (ui.available_width() - 60.0).max(40.0);
+        let response = ui.add(egui::TextEdit::singleline(query).hint_text(hint).desired_width(width)).accessible_name(hint);
+        if ui.add_enabled(!query.is_empty(), egui::Button::new("Clear")).on_hover_text("Clear search").clicked() {
+            query.clear();
+            response.request_focus();
+        }
+        response
+    })
+    .inner
+}
+
+pub(super) fn source_toolbar(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) -> egui::Rect {
+    toolbar(ui, |ui| {
+        let t = crate::theme::Tokens::get(ui.ctx());
+        if app.scientific.active_viewer_tab.is_some() {
+            ui.strong("Data Viewer");
+        } else {
+            let run = egui::Button::new(egui::RichText::new("Run").strong().color(t.text_strong))
+                .fill(t.row_selected)
+                .stroke(egui::Stroke::new(1.0, t.accent));
+            let run = ui
+                .add_enabled(super::command_enabled(app, "r.run") == Some(true), run)
+                .on_hover_text("Run selection or current expression (Ctrl+Enter)");
+            let source = ui.add_enabled(!app.scientific.running, egui::Button::new("Source all")).on_hover_text("Run the entire active script");
+            let folder = ui.button("Folder").on_hover_text("R working directory");
+            egui::Popup::menu(&folder).show(|ui| {
+                ui.set_width(270.0);
+                ui.vertical(|ui| {
+                    ui.strong("R working directory");
+                    ui.label(app.scientific.working_directory.as_deref().map_or_else(|| "Unknown".to_owned(), |p| p.display().to_string()));
+                    ui.separator();
+                    let target = super::script_folder(&app.scientific);
+                    ui.label(match &target {
+                        Ok(path) => path.display().to_string(),
+                        Err(reason) => reason.clone(),
+                    });
+                    if ui.add_enabled(target.is_ok(), egui::Button::new("Use script folder")).clicked() {
+                        if let Err(error) = app.run("r.useScriptFolder", serde_json::json!({})) {
+                            app.status(error);
+                        }
+                        ui.close();
+                    }
+                });
+            });
+            if let Some(command) = run.clicked().then_some("r.run").or(source.clicked().then_some("r.source"))
+                && let Err(error) = app.run(command, serde_json::json!({}))
+            {
+                app.status(error);
+            }
+        }
+        let maximized = app.ui.r_studio_editor_maximized;
+        let label = if maximized { "Restore editor" } else { "Maximize editor" };
+        let button = egui::Button::new(if maximized { "Restore" } else { "Maximize" });
+        if ui.add(button).accessible_name(label).on_hover_text(label).clicked() {
+            app.ui.r_studio_editor_maximized = !maximized;
+        }
+        show_status_indicator(app, ui);
+    })
+}
+
+pub(super) fn show_bottom_tabs(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui) {
+    let active = BottomTab::from_key(&app.ui.r_studio_tab);
+    let width = ui.available_width();
+    // Preserve space for longer labels (especially Environment) without hiding tabs.
+    let columns = if width >= 396.0 { 6 } else { 3 };
+    for row in BottomTab::ALL.chunks(columns) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
+            ui.spacing_mut().button_padding.x = 3.0;
+            let weight = |tab: &BottomTab| match tab {
+                BottomTab::Environment => 88.0,
+                BottomTab::Console | BottomTab::Packages => 65.0,
+                BottomTab::History => 54.0,
+                _ => 43.0,
+            };
+            let scale = (width - 3.0 * (row.len() - 1) as f32) / row.iter().map(weight).sum::<f32>();
+            for &tab in row {
+                let label = if tab == BottomTab::Console && app.scientific.console_error { "Console !" } else { tab.label() };
+                if tab_button(ui, label, active == tab, (weight(&tab) * scale).floor()).on_hover_text(tab.label()).clicked() {
+                    app.ui.r_studio_tab = tab.key().to_owned();
+                    if tab == BottomTab::Console {
+                        app.scientific.console_error = false;
+                        app.scientific.console_scroll_at_bottom = true;
+                        app.scientific.pending_console_focus = true;
+                    }
+                }
+            }
+        });
+    }
+    let active = BottomTab::from_key(&app.ui.r_studio_tab);
+    ui.push_id(("r-pane", active.key()), |ui| {
+        ui.spacing_mut().item_spacing.y = 5.0;
         match active {
             BottomTab::Console => show_console(app, ui),
             BottomTab::Plots => show_plot_history(app, ui),

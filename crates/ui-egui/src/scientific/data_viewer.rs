@@ -14,12 +14,12 @@ pub(crate) fn show_data_viewer_tab(workspace: &mut Workspace, ui: &mut Ui, heigh
     let mut action_next = false;
     let mut action_prev = false;
 
-    egui::Frame::new().fill(t.input).stroke(egui::Stroke::new(1.0, t.input_border)).show(ui, |ui| {
+    egui::Frame::new().fill(t.input).corner_radius(t.radius).stroke(egui::Stroke::new(1.0, t.input_border)).show(ui, |ui| {
         ui.set_min_height(height);
         ui.set_max_height(height);
 
         // 1. Toolbar / Status Strip
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
 
             // Object name
@@ -44,7 +44,7 @@ pub(crate) fn show_data_viewer_tab(workspace: &mut Workspace, ui: &mut Ui, heigh
                 ui.label(RichText::new("Loading...").size(t.font_size - 1.0).color(t.text_dim));
             }
         });
-        ui.horizontal_wrapped(|ui| {
+        super::workspace::toolbar(ui, |ui| {
             let tab = &workspace.viewer_tabs[tab_idx];
             if let Some(page) = &tab.page {
                 let pages = page.total_rows.div_ceil(50).max(1);
@@ -57,39 +57,25 @@ pub(crate) fn show_data_viewer_tab(workspace: &mut Workspace, ui: &mut Ui, heigh
                 }
                 ui.label(format!("/ {pages}"));
             }
-            // Right-aligned controls
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("✕ Close").on_hover_text("Close Data Viewer tab").clicked() {
-                    action_close = true;
-                }
-                if ui.small_button("⟳ Refresh").on_hover_text("Reload data from R").clicked() {
-                    action_refresh = true;
-                }
+            let page_start = workspace.viewer_tabs[tab_idx].page_start;
+            let (total_rows, rows_len) = workspace.viewer_tabs[tab_idx].page.as_ref().map(|p| (p.total_rows, p.rows.len())).unwrap_or((0, 0));
+            let can_next = page_start + rows_len < total_rows && !workspace.viewer_tabs[tab_idx].loading;
+            let can_prev = page_start > 0 && !workspace.viewer_tabs[tab_idx].loading;
 
-                let page_start = workspace.viewer_tabs[tab_idx].page_start;
-                let (total_rows, rows_len) = workspace.viewer_tabs[tab_idx].page.as_ref().map(|p| (p.total_rows, p.rows.len())).unwrap_or((0, 0));
-                let can_next = page_start + rows_len < total_rows && !workspace.viewer_tabs[tab_idx].loading;
-                let can_prev = page_start > 0 && !workspace.viewer_tabs[tab_idx].loading;
-
-                if ui.add_enabled(can_next, egui::Button::new("Next ⮞").small()).clicked() {
-                    action_next = true;
-                }
-                if ui.add_enabled(can_prev, egui::Button::new("⮜ Prev").small()).clicked() {
-                    action_prev = true;
-                }
-            });
-        });
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Filter:").size(t.font_size - 1.0).color(t.text_dim));
-            // Filter search input
-            let filter_rect =
-                ui.add(egui::TextEdit::singleline(&mut workspace.viewer_tabs[tab_idx].filter).desired_width(120.0).hint_text("Filter rows..."));
-            if !workspace.viewer_tabs[tab_idx].filter.is_empty() && ui.small_button("✕").on_hover_text("Clear filter").clicked() {
-                workspace.viewer_tabs[tab_idx].filter.clear();
+            if ui.add_enabled(can_prev, egui::Button::new("‹ Prev")).clicked() {
+                action_prev = true;
             }
-            let _ = filter_rect;
+            if ui.add_enabled(can_next, egui::Button::new("Next ›")).clicked() {
+                action_next = true;
+            }
+            if ui.button("Refresh").on_hover_text("Reload data from R").clicked() {
+                action_refresh = true;
+            }
+            if ui.button("Close").on_hover_text("Close Data Viewer tab").clicked() {
+                action_close = true;
+            }
         });
-
+        super::workspace::search_field(ui, &mut workspace.viewer_tabs[tab_idx].filter, "Filter rows on this page");
         ui.separator();
 
         // 2. Action dispatching
@@ -200,7 +186,7 @@ pub(crate) fn show_data_viewer_tab(workspace: &mut Workspace, ui: &mut Ui, heigh
                                 " ▼"
                             };
                             let button = egui::Button::new(RichText::new(format!("{col_name}{marker} <{ty}>")).strong()).frame(false).truncate();
-                            if ui.put(rect, button).on_hover_text(format!("Click to sort by {col_name}")).clicked() {
+                            if ui.put(rect, button).on_hover_text(format!("Click to sort this page by {col_name}")).clicked() {
                                 toggle_sort = index;
                             }
                         } else {
@@ -213,8 +199,17 @@ pub(crate) fn show_data_viewer_tab(workspace: &mut Workspace, ui: &mut Ui, heigh
                             ui.painter().rect_filled(rect, 0.0, t.panel);
                         }
                         let value = index.map_or_else(|| (tab.page_start + offset + 1).to_string(), |i| row.get(i).cloned().unwrap_or_default());
-                        let text = if value == "NA" { RichText::new(value).italics().color(t.text_dim) } else { RichText::new(value).color(t.text) };
-                        ui.put(rect, egui::Label::new(text).truncate());
+                        let text = if value == "NA" {
+                            RichText::new(value.as_str()).italics().color(t.text_dim)
+                        } else {
+                            RichText::new(value.as_str()).color(t.text)
+                        };
+                        ui.put(rect, egui::Label::new(text).truncate()).context_menu(|ui| {
+                            if ui.button("Copy value").clicked() {
+                                ui.ctx().copy_text(value);
+                                ui.close();
+                            }
+                        });
                     }
                 }
                 if visible_rows.is_empty() {
