@@ -23,10 +23,20 @@ class ReleaseSync(unittest.TestCase):
         self.assertIn(f"Historical note for {self.old}", updated)
         self.assertIn(f"{BASE}/tag/figureide-{self.new}", updated)
         self.assertIn(f"Download {self.new}</strong>", updated)
+        self.assertIn(f"[Verify {self.new} checksums]", updated)
         for name, url in assets(self.new).items():
             self.assertEqual(updated.count(url), 2 if name == "SHA256SUMS" else 1)
         with self.assertRaises(ValueError):
             render(updated, self.old)
+
+    def test_current_release_checksum_label_migration(self):
+        label = f"[Verify {self.old} checksums]"
+        legacy = self.text.replace(label, "[Verify checksums]")
+        updated = render(legacy, self.old)
+        self.assertEqual(updated, legacy.replace("[Verify checksums]", label))
+        self.assertEqual(render(updated, self.old), updated)
+        with self.assertRaises(ValueError):
+            render(updated.replace(label, "[Verify v0.0.0 checksums]"), self.new)
 
     def test_invalid_release(self):
         for change in [dict(draft=True), dict(prerelease=True), dict(tag_name="other-v1.0.0"),
