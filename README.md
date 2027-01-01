@@ -1,59 +1,116 @@
-# FigureIDE
-
 <!-- This README is a modified derivative of the VectorCraft project documentation. -->
 
-> FigureIDE is an independently modified derivative of VectorCraft. See [License and attribution](#license-and-attribution).
+<h1 align="center">
+  <img src="assets/app-icon/figureide-app-icon.png" width="58" alt=""><br>
+  FigureIDE
+</h1>
 
-<p align="center"><img src="assets/app-icon/figureide-logo.png" alt="FigureIDE logo" width="360"></p>
+<p align="center">
+  <strong>Build editable scientific figures from R plots.</strong><br>
+  Arrange panels, match axes and refresh your results without rebuilding the layout.
+</p>
 
-**FigureIDE** is a scientific vector-figure editor built with Rust and egui. It combines an R coding workspace with editable vector artwork so researchers can compose, preserve and export publication figures.
+<p align="center">
+  <a href="#downloads"><strong>Download v0.3.2</strong></a> &nbsp; · &nbsp;
+  <a href="#try-the-demo">Try the demo</a> &nbsp; · &nbsp;
+  <a href="#install">Install</a> &nbsp; · &nbsp;
+  <a href="#build-from-source">Build</a> &nbsp; · &nbsp;
+  <a href="https://github.com/newkor3185-blip/FigureIDE/issues">Issues</a>
+</p>
 
-## Demo
+[![FigureIDE demo showing four ggplots added to an artboard, aligned in a grid and refreshed after an R edit](docs/images/figureide/four-plots.gif)](docs/images/figureide/four-plots.mp4?raw=1)
 
-Watch FigureIDE in action — from R/ggplot2 visualization to scientific figure editing and export.
+<p align="center">
+  <a href="docs/images/figureide/four-plots.mp4?raw=1"><strong>Watch the full demo</strong></a> &nbsp; 33 s · MP4 &nbsp; / &nbsp;
+  <a href="examples/pulse/Pulse.R">Get Pulse.R</a> &nbsp; / &nbsp;
+  <a href="https://youtu.be/ay1fmnCTgsg">YouTube walkthrough</a>
+</p>
 
-[![FigureIDE Demo Video](https://img.youtube.com/vi/ay1fmnCTgsg/maxresdefault.jpg)](https://youtu.be/ay1fmnCTgsg)
+## Downloads
 
-**[Watch the FigureIDE demo on YouTube](https://youtu.be/ay1fmnCTgsg)**
+Choose your platform. FigureIDE runs as a desktop app. You can edit vector artwork, open saved figures and export SVG or PDF without installing R.
 
-> **Status:** Use the [GitHub Releases page](https://github.com/newkor3185-blip/FigureIDE/releases) for available downloads. Linux x86_64 remains experimental: Wayland, hardware acceleration, and a complete native desktop-install path have not been validated.
+| Platform | Download | Getting started |
+| --- | --- | --- |
+| Windows x64 | [Portable ZIP](https://github.com/newkor3185-blip/FigureIDE/releases/download/figureide-v0.3.2/FigureIDE-v0.3.2-Windows-x64.zip) | Extract and run `FigureIDE.exe` |
+| macOS · Apple Silicon | [App ZIP](https://github.com/newkor3185-blip/FigureIDE/releases/download/figureide-v0.3.2/FigureIDE-v0.3.2-macOS-AppleSilicon.zip) | Move to Applications · not notarized |
+| macOS · Intel | [App ZIP](https://github.com/newkor3185-blip/FigureIDE/releases/download/figureide-v0.3.2/FigureIDE-v0.3.2-macOS-Intel.zip) | Move to Applications · not notarized |
+| Linux x86_64 | [Portable tar.gz](https://github.com/newkor3185-blip/FigureIDE/releases/download/figureide-v0.3.2/FigureIDE-v0.3.2-Linux-x86_64.tar.gz) | Extract and run `./FigureIDE` · experimental |
 
-## Features
+[All releases](https://github.com/newkor3185-blip/FigureIDE/releases) · [What's new in v0.3.2](docs/releases/figureide-v0.3.2.md) · [Verify checksums](https://github.com/newkor3185-blip/FigureIDE/releases/download/figureide-v0.3.2/SHA256SUMS)
 
-- **R Source Editor and Console:** edit scripts, execute code in a persistent R session and inspect the Environment.
-- **Plot Registry and Graph Inspector:** manage ggplot-derived plots, sizes, styles and linked R variables.
-- **Linked scientific plots:** preserve R object associations while using a fast preview for interaction; reflow from R when needed.
-- **Native vector editing:** annotate figures and arrange panels using document/vector tools.
-- **Folder-based projects:** keep scripts, individual `.fide` figures and project metadata together.
-- **Optional R workspace snapshots:** save `.GlobalEnv` into `workspace/workspace.RData` and explicitly load it later.
-- **SVG/PDF exports:** aimed at publication workflows; verify final artwork in your target journal/export viewer.
+> **Updating from Windows v0.3.0 or earlier?** Save your work and R objects, close FigureIDE and extract the new ZIP into a fresh writable folder. Older updaters may reject valid ZIP paths. Check your projects in the new version before removing the old folder.
 
-## Releases and downloads
+## Try the demo
 
-Find currently published packages on the [GitHub Releases page](https://github.com/newkor3185-blip/FigureIDE/releases).
-**Upgrading from v0.3.0 or earlier on Windows?** Save your work, close FigureIDE, and
-extract the v0.3.2 ZIP into a new writable folder. Start the new `FigureIDE.exe` and
-check your projects before removing the old folder. Older updaters may reject valid
-archive paths. See the [v0.3.2 release notes](docs/releases/figureide-v0.3.2.md).
+[Pulse.R](examples/pulse/Pulse.R) generates two synthetic signals and four named ggplots. The blue series is the control and the coral series is the pulse. No data download is required.
 
-| Platform | Package | v0.3.2 asset |
-|---|---|---|
-| Windows x64 | Portable ZIP | `FigureIDE-v0.3.2-Windows-x64.zip` |
-| Linux x86_64 | Portable tar.gz | `FigureIDE-v0.3.2-Linux-x86_64.tar.gz` |
-| macOS Apple Silicon | App ZIP | `FigureIDE-v0.3.2-macOS-AppleSilicon.zip` |
-| macOS Intel | App ZIP | `FigureIDE-v0.3.2-macOS-Intel.zip` |
+1. **Run the script.** [Set up R](#set-up-r), create a landscape artboard (166 × 132 mm in the demo), open `Pulse.R` and click **Source all**.
+2. **Place the plots.** In **Graph → Plots**, enable **Keep list open** and click **Add to Artboard** for each plot, A through D.
+3. **Align the figure.** Choose **Panels → Arrange → 2 columns**. Open **Style all** to match fonts, panel letters and axis offsets across the artboard.
+4. **Change the result.** In the expression for `pulse$peak`, replace `minute - 12` with `minute - 18`. Run **Source all** again. The signal peak shifts six minutes to the right while the panels stay in place.
 
-All four packages include `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`, `ASSETS.md`, dependency
-license notices, and bundled asset license texts. Verify downloads with the release's `SHA256SUMS`.
+<details>
+<summary><strong>Explore the workspace</strong> · Source, Environment, canvas and Graph</summary>
 
-Desktop builds can check for FigureIDE updates from this official repository. Checks run in the
-background; Beta is selected by default, and updates always require user confirmation. Windows
-portable ZIP and supported Linux portable installs can be replaced automatically after
-verification. macOS packages currently use a verified download and manual installation so
-Gatekeeper is respected. See [Desktop updates](docs/updates.md) for channels, installation support,
-and limitations.
+![FigureIDE workspace with Pulse.R, the four-panel figure and connected R objects](docs/images/figureide/pulse-workspace.png)
 
-## Project layout
+- **Source and Console** share a persistent R session. Use `Ctrl+Enter` to run an expression or selection. Choose **Folder → Use script folder** for scripts that read relative paths.
+- **Environment** shows objects and opens data tables. **Plots** keeps previews available for closer inspection.
+- **Graph → Edit plot** controls individual panels. Use the canvas tools to add text, shapes and other vector annotations.
+
+</details>
+
+## Install
+
+Verify your archive against [SHA256SUMS](https://github.com/newkor3185-blip/FigureIDE/releases/download/figureide-v0.3.2/SHA256SUMS) before extracting it. R and R packages are installed separately.
+
+<details>
+<summary><strong>Windows</strong> · Portable installation</summary>
+
+Extract the ZIP to a writable local folder and start `FigureIDE.exe`. Keep the executable and its accompanying files together. Install [R for Windows](https://cran.r-project.org/bin/windows/base/) for linked plots. If FigureIDE cannot find R, add the R `bin` directory to `PATH` and restart FigureIDE.
+
+</details>
+
+<details>
+<summary><strong>macOS</strong> · Apple Silicon and Intel</summary>
+
+Extract the ZIP for your processor and move `FigureIDE.app` to Applications. The bundles are ad-hoc signed and lack Apple notarization. Gatekeeper may block them. Review [Apple's guidance](https://support.apple.com/en-us/102445) and use only builds you trust.
+
+Install [R for macOS](https://cran.r-project.org/bin/macosx/) or run `brew install r`. FigureIDE checks `PATH`, `R_HOME` and common CRAN framework and Homebrew locations. See the [macOS validation notes](docs/figureide-macos.md) for automated coverage and outstanding manual checks on physical Macs.
+
+</details>
+
+<details>
+<summary><strong>Linux</strong> · Experimental x86_64 support</summary>
+
+Extract the tarball and run `./FigureIDE` from a graphical desktop. Testing covered Ubuntu 26.04 LTS with XFCE over XRDP using Mesa software rendering. Wayland and GPU acceleration still need validation. See [Linux validation and limitations](docs/figureide-linux.md).
+
+The Linux desktop needs X11 or Wayland runtime libraries, Vulkan or OpenGL/Mesa, fontconfig, and
+FreeType. Debian/Ubuntu X11 runtime packages include `libx11-6`, `libxcb1`, `libxcb-xkb1`,
+`libxkbcommon0`, `libxkbcommon-x11-0`, `libxcursor1`, `libxrandr2`, and `libxi6`; Vulkan software
+rendering is available with `mesa-vulkan-drivers`. Desktop file picking uses an XDG Desktop Portal
+provider when available and may fall back to `zenity`.
+
+</details>
+
+### Set up R
+
+Install [R](https://cran.r-project.org/) and check that `Rscript --version` works in a terminal. Run this once in R for the demo and linked ggplot editing.
+
+```r
+install.packages(c("ggplot2", "svglite", "systemfonts"),
+                 repos = "https://cloud.r-project.org")
+```
+
+Restart FigureIDE after installing R. The desktop app can check for updates in the background and asks before installing. Supported Windows and Linux portable installations can update in place. On macOS, install the verified download manually. See [update channels and settings](docs/updates.md).
+
+## Projects and examples
+
+A `.fide` file stores an editable figure. Save a project to keep scripts, figures and assets together. Opening a project leaves R code and saved variables inactive. For a trusted project, use **Graph → Panels → Restore R workspace** to load its saved objects, then **Update All** to refresh the artwork.
+
+<details>
+<summary><strong>Project folder structure</strong></summary>
 
 ```text
 MyAnalysis/
@@ -67,61 +124,52 @@ MyAnalysis/
 └── assets/
 ```
 
-A **project** is a directory; an individual editable **figure** is a `.fide` file. Opening a project does not automatically load saved R variables or rerun scripts.
+</details>
 
-## Install (Windows)
+<details>
+<summary><strong>Public RNA-seq example</strong> · Bioconductor airway</summary>
 
-1. Open [Releases](https://github.com/newkor3185-blip/FigureIDE/releases) and download the latest Windows x64 portable ZIP. The v0.3.2 filename is `FigureIDE-v0.3.2-Windows-x64.zip`.
-2. Extract it to a local folder and start `FigureIDE.exe`.
-3. R is optional. Install it separately only if you want to run analysis scripts, manage an R workspace, or re-render R-linked figures. Vector editing, saving `.fide` files, and ordinary SVG/PDF export work without R.
+The [airway example](examples/airway/) includes an R analysis script, a PCA plot, an MA plot, a volcano plot and other results from the public Bioconductor dataset. It requires additional CRAN and Bioconductor packages. Review the script and any serialized `.RData` file before loading or redistributing them.
 
-R and user-installed R packages are **not bundled** with the portable ZIP. Saved figure artwork can be viewed without rerunning analyses, but R-linked reflow requires a compatible R environment.
+The script writes to `airway_analysis_results/` relative to the R working directory. Adjust `OUTPUT_DIR` to change the destination.
 
-### Optional R setup on Windows
+</details>
 
-1. Install the current Windows build of [R from CRAN](https://cran.r-project.org/bin/windows/base/). In the installer, keep the option to add R to `PATH` enabled, or add the installed R `bin` folder to `PATH` yourself.
-2. Open R or RStudio and install the packages used by FigureIDE's linked-plot features:
+## Build from source
 
-   ```r
-   install.packages(c("ggplot2", "svglite", "systemfonts"), repos = "https://cloud.r-project.org")
-   ```
+Install Rust and Git. Linux users should install the native dependencies listed below first.
 
-   Alternatively, in PowerShell after installing R:
-
-   ```powershell
-   Rscript -e 'install.packages(c("ggplot2", "svglite", "systemfonts"), repos = "https://cloud.r-project.org")'
-   ```
-
-3. Restart FigureIDE after installing R or changing `PATH`. If R is unavailable, R-specific actions report that R must be installed; the editor and regular vector file operations remain available.
-
-## Install (macOS)
-
-Download the matching Apple Silicon or Intel ZIP from [Releases](https://github.com/newkor3185-blip/FigureIDE/releases),
-unzip it, and move `FigureIDE.app` to Applications. Pull request and manual build runs also expose
-architecture-specific development ZIPs as Actions artifacts. R is optional for vector editing,
-`.fide` files, and normal SVG/PDF export. To run R scripts or refresh linked plots, install R from
-[CRAN](https://cran.r-project.org/bin/macosx/) or Homebrew (`brew install r`), then install packages from R:
-
-```r
-install.packages(c("ggplot2", "svglite", "systemfonts"), repos = "https://cloud.r-project.org")
+```sh
+git clone https://github.com/newkor3185-blip/FigureIDE.git
+cd FigureIDE
+cargo build --locked --release -p vectorcraft
 ```
 
-FigureIDE checks `Rscript` on `PATH`, under `R_HOME`, and in common CRAN framework and Homebrew
-locations. R and its packages are not bundled. The workflow runs R-backed ggplot integration tests
-on both CPU architectures.
+On Windows, run `target\release\vectorcraft.exe`. On Linux, run
+`target/release/vectorcraft` from a graphical desktop session. The executable target and some
+internal crate names retain the upstream `vectorcraft` identifier for compatibility; distributed
+builds use the FigureIDE name.
 
-**Gatekeeper limitation:** these ZIPs are ad-hoc signed for bundle integrity. They do not have a
-Developer ID signature and are not notarized. macOS may prevent them from opening; this is not a
-notarized end-user release. See [Apple's instructions for apps that are not notarized](https://support.apple.com/en-us/102445).
-Use the artifact only if you trust its source and understand this limitation.
+<details>
+<summary><strong>Linux dependencies and packaging</strong></summary>
 
-The workflow validates the app bundle and runs automated tests, but those checks do not replace
-manual interaction testing on physical Apple Silicon and Intel Macs. Window appearance, menus,
-dialogs, clipboard exchange, and file opening from Finder still need manual verification.
-See the [macOS build notes](docs/figureide-macos.md) for the exact validation scope and remaining
-manual checks.
+```sh
+sudo apt update
+sudo apt install build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-0 libxcb-xkb1 \
+  libwayland-dev libx11-dev libxcb1-dev libxcursor-dev libxrandr-dev libxi-dev \
+  libfontconfig1-dev libfreetype-dev libgl1-mesa-dev
+```
 
-### Build and package on macOS
+To create the portable archive after building and generating `target/THIRD-PARTY-LICENSES.md` with
+`cargo about`, run `packaging/figureide-linux/package.sh`. It writes
+`dist/FigureIDE-Linux-x86_64.tar.gz`. Extract the archive and run `./FigureIDE` from its directory.
+The archive includes project and dependency license notices. It does not bundle R or Linux system
+libraries.
+
+</details>
+
+<details>
+<summary><strong>macOS build targets and packaging</strong></summary>
 
 Install Rust and build the target matching the machine. Then create its `.app` bundle and ZIP:
 
@@ -140,116 +188,16 @@ DIST=dist packaging/figureide-macos/package.sh intel
 The package includes project, asset, embedded-font, and dependency license notices. Existing native
 macOS AppKit menu, dialog, clipboard, window, and CoreText font implementations are used.
 
+</details>
 
-## Linux development build and portable package
+<details>
+<summary><strong>Development and release verification</strong></summary>
 
-Linux x86_64 is experimental. The native release build, FigureIDE window, canvas, menus, toolbar,
-source editor, external R session, linked ggplot panel, `.fide` save/reopen, and SVG/PDF export were
-tested on Ubuntu 26.04 LTS in XFCE over XRDP. XRDP selected Mesa llvmpipe software rendering; this
-does not validate GPU acceleration. See [Linux validation and limitations](docs/figureide-linux.md)
-for the exact checks and outstanding items.
+[Developer guide](docs/development.md) · [Testing policy](docs/r-vector-studio-testing-policy.md) · [Continuous integration](.github/workflows/ci.yml) · [Release workflow](.github/workflows/figureide-multiplatform-release.yml)
 
-Download the latest Linux x86_64 portable tar.gz from [Releases](https://github.com/newkor3185-blip/FigureIDE/releases).
-The v0.3.2 filename is `FigureIDE-v0.3.2-Linux-x86_64.tar.gz`. Extract it
-and run `./FigureIDE`. The manually run [FigureIDE Linux workflow](.github/workflows/figureide-linux-release.yml)
-also keeps a development archive as an Actions artifact. To build locally on Ubuntu or a compatible
-x86_64 Linux system, install the compiler and native development headers:
+[Windows](.github/workflows/rvs-windows-release.yml), [Linux](.github/workflows/figureide-linux-release.yml) and [macOS](.github/workflows/figureide-macos.yml) packages are built separately. Before release, verify project creation, script editing, figure saving, optional R workspace saving, reopening, explicit workspace loading, linked plot reflow and SVG/PDF export.
 
-```sh
-sudo apt update
-sudo apt install build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-0 libxcb-xkb1 \
-  libwayland-dev libx11-dev libxcb1-dev libxcursor-dev libxrandr-dev libxi-dev \
-  libfontconfig1-dev libfreetype-dev libgl1-mesa-dev
-git clone https://github.com/newkor3185-blip/FigureIDE.git
-cd FigureIDE
-cargo build --locked --release -p vectorcraft
-```
-
-To create the portable archive after building and generating `target/THIRD-PARTY-LICENSES.md` with
-`cargo about`, run `packaging/figureide-linux/package.sh`. It writes
-`dist/FigureIDE-Linux-x86_64.tar.gz`. Extract the archive and run `./FigureIDE` from its directory.
-The archive includes project and dependency license notices. It does not bundle R or Linux system
-libraries.
-
-The Linux desktop needs X11 or Wayland runtime libraries, Vulkan or OpenGL/Mesa, fontconfig, and
-FreeType. Debian/Ubuntu X11 runtime packages include `libx11-6`, `libxcb1`, `libxcb-xkb1`,
-`libxkbcommon0`, `libxkbcommon-x11-0`, `libxcursor1`, `libxrandr2`, and `libxi6`; Vulkan software
-rendering is available with `mesa-vulkan-drivers`. Desktop file picking uses an XDG Desktop Portal
-provider when available and may fall back to `zenity`.
-
-R remains an optional external dependency. Install R separately and ensure `Rscript` is on `PATH`.
-For the tested ggplot workflow, install packages in R:
-
-```r
-install.packages(c("ggplot2", "svglite", "systemfonts"), repos = "https://cloud.r-project.org")
-```
-
-Without R, vector editing, `.fide` saving/reopening, and ordinary SVG/PDF export remain available;
-R scripts and linked-plot refresh require R and the relevant R packages.
-
-## Build from source
-
-Requirements: Rust toolchain and Git. R is optional for R-specific functionality.
-
-```sh
-git clone https://github.com/newkor3185-blip/FigureIDE.git
-cd FigureIDE
-cargo build --locked --release -p vectorcraft
-```
-
-On Windows, run `target\release\vectorcraft.exe`. On Linux, run
-`target/release/vectorcraft` from a graphical desktop session. The executable target and some
-internal crate names retain the upstream `vectorcraft` identifier for compatibility; distributed
-builds use the FigureIDE name.
-
-Check R on Linux or Windows with:
-
-```sh
-Rscript --version
-```
-
-In R:
-
-```r
-install.packages(c("ggplot2", "svglite"))
-```
-
-Some workflows, such as the RNA-seq example below, require additional CRAN/Bioconductor packages.
-
-## FigureIDE screenshots
-
-These screenshots show FigureIDE running with an R analysis, editable vector artwork, and linked-plot controls.
-
-<p align="center">
-  <img src="docs/images/figureide/figureIDE_workspace.png" alt="FigureIDE workspace with an R script, scientific figure canvas, and Plot Registry" width="1200">
-</p>
-
-<table>
-  <tr>
-    <td align="center"><img src="docs/images/figureide/figureIDE-R-script.png" alt="FigureIDE R script editor and Environment panel" width="600"></td>
-    <td align="center"><img src="docs/images/figureide/figureIDE-Graph-inspector.png" alt="FigureIDE linked plot with Graph Inspector controls" width="600"></td>
-  </tr>
-  <tr>
-    <td align="center"><em>Write and run R analysis scripts, then inspect workspace objects.</em></td>
-    <td align="center"><em>Inspect and adjust a selected R-linked plot in the vector editor.</em></td>
-  </tr>
-</table>
-
-For actual scientific output examples, see the [airway RNA-seq example](examples/airway/), including exported PCA, MA and volcano plots.
-
-## Example: airway RNA-seq
-
-The `examples/airway/` directory contains an R analysis script and generated example results based on the public Bioconductor `airway` dataset. The `.RData` snapshot is an R serialized object file and should be inspected before redistributing or executing it in an R session.
-
-The original script produces output under `airway_analysis_results/` relative to the R working directory; adjust `OUTPUT_DIR` for your environment.
-
-## Development and release verification
-
-The Windows packaging workflow is [FigureIDE Windows Release](.github/workflows/rvs-windows-release.yml); Linux packaging is the manual [FigureIDE Linux workflow](.github/workflows/figureide-linux-release.yml), and macOS builds use [FigureIDE macOS Build](.github/workflows/figureide-macos.yml). A passing YAML lint alone does **not** establish a successful executable build, install experience or figure round trip.
-
-Before publishing a beta, verify: project creation → script editing → figure save → optional R workspace save → app exit → project reopen → explicit workspace load → linked plot Reflow → SVG/PDF export.
-
-Report bugs via [GitHub Issues](https://github.com/newkor3185-blip/FigureIDE/issues).
+</details>
 
 ## License and attribution
 
@@ -258,10 +206,3 @@ FigureIDE is a modified derivative of the [VectorCraft project](https://github.c
 The ArtCraft name and logos are trademarks and are not covered by the source license. FigureIDE is an independent modified project; its name, supplied FigureIDE artwork, and distribution do not imply that ArtCraft sponsors or endorses it. Windows portable ZIPs and macOS app artifacts include both project licenses, attribution notices, dependency license reports, and bundled asset license texts.
 
 Apache-2.0 Section 4(b) separately requires prominent notices in modified files when redistributing under that license; a top-level `NOTICE` does not replace that file-level condition. Preserve upstream copyright notices and check file-level change notices when modifying VectorCraft-derived source.
-
-## Links
-
-- [Source repository](https://github.com/newkor3185-blip/FigureIDE)
-- [Releases](https://github.com/newkor3185-blip/FigureIDE/releases)
-- [Issues](https://github.com/newkor3185-blip/FigureIDE/issues)
-- [Development documentation](docs/development.md)
