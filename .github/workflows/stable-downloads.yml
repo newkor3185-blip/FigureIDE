@@ -1,0 +1,89 @@
+name: Stable download links
+
+on:
+  release:
+    types: [published, released]
+  workflow_dispatch:
+  # Recover if an upload finished late or publication did not emit an event.
+  schedule:
+    - cron: '23 3 * * *'
+  pull_request:
+    paths:
+      - README.md
+      - scripts/sync_release_readme.py
+      - scripts/test_sync_release_readme.py
+      - .github/workflows/stable-downloads.yml
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/test_sync_release_readme.py
+
+  sync:
+    if: >-
+      github.repository == 'newkor3185-blip/FigureIDE' &&
+      ((github.event_name == 'release' && !github.event.release.prerelease) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       github.event_name == 'schedule')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: stable-readme
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Validate stable assets and render the README
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B scripts/test_sync_release_readme.py
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$RUNNER_TEMP/latest.json"
+          version=$(python3 scripts/sync_release_readme.py "$RUNNER_TEMP/latest.json")
+          if git diff --quiet -- README.md; then
+            echo "README already tracks $version" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git diff --check
+          git diff -- README.md
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Merge only the verified README update through a pull request
+        if: steps.release.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          base=$(git rev-parse HEAD)
+          branch="automation/downloads-$VERSION-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          title="Update FigureIDE downloads to $VERSION"
+          git switch --detach
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- README.md
+          git commit -m "$title" --only -- README.md
+          head=$(git rev-parse HEAD)
+          test "$(git diff --name-only "$base" "$head")" = README.md
+          git push origin "HEAD:refs/heads/$branch"
+          pr=$(gh pr create --base main --head "$branch" --title "$title" \
+            --body "Verified the four official packages, SHA256SUMS and README template for $VERSION.")
+          echo "$pr" >> "$GITHUB_STEP_SUMMARY"
+          test "$(gh pr diff "$pr" --name-only)" = README.md
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$base"
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$RUNNER_TEMP/recheck.json"
+          test "$(python3 scripts/sync_release_readme.py "$RUNNER_TEMP/recheck.json")" = "$VERSION"
+          git diff --exit-code -- README.md
+          gh pr merge "$pr" --squash --match-head-commit "$head" --delete-branch
