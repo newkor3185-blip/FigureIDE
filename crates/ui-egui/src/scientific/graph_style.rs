@@ -199,7 +199,31 @@ fn push_flag(fields: &mut Vec<String>, key: &str, value: Option<bool>) {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub(crate) struct VennStyle {
+    pub family: Option<String>,
+    pub label_pt: Option<f64>,
+    pub count_pt: Option<f64>,
+    pub outline_pt: Option<f64>,
+    pub opacity: Option<f64>,
+    pub label_colour: Option<String>,
+    pub count_colour: Option<String>,
+    pub outline_colour: Option<String>,
+    pub fills: Option<String>,
+    pub stats: Option<String>,
+}
+impl VennStyle {
+    pub(super) fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub(crate) struct GraphStyle {
+    #[serde(skip_serializing_if = "VennStyle::is_default")]
+    pub venn: VennStyle,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_size_pt: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub axis_insets_mm: Option<[f64; 2]>,
     pub axis_x_line_mm: Option<f64>,
@@ -285,10 +309,30 @@ impl GraphStyle {
     }
 
     pub(super) fn validate(&self) -> Result<(), String> {
+        if let Some(family) = &self.venn.family {
+            TextDetails { family: Some(family.clone()), ..Default::default() }.validate("Venn")?;
+        }
+        if self.venn.opacity.is_some_and(|v| !(0.0..=1.0).contains(&v)) || self.venn.outline_pt.is_some_and(|v| !(0.0..=20.0).contains(&v)) {
+            return Err("Check the Venn opacity and outline width".into());
+        }
+        if self.venn.stats.as_deref().is_some_and(|s| !matches!(s, "c" | "p" | "cp")) {
+            return Err("Choose counts, percentages or both".into());
+        }
+        if let Some(fills) = &self.venn.fills {
+            if fills.split(',').count() > 8 {
+                return Err("Use up to eight Venn colours".into());
+            }
+            for colour in fills.split(',') {
+                validate_colour(colour.trim(), "Venn fill")?;
+            }
+        }
         if self.axis_insets_mm.is_some_and(|v| v.iter().any(|x| !x.is_finite() || !(0.0..=200.0).contains(x))) {
             return Err("Axis offsets must be between 0 and 200 mm".into());
         }
         for (name, value) in [
+            ("Venn names", self.venn.label_pt),
+            ("Venn values", self.venn.count_pt),
+            ("Point size", self.point_size_pt),
             ("X tick text", self.tick_x_pt),
             ("Y tick text", self.tick_y_pt),
             ("Plot title", self.plot_title_pt),
@@ -332,6 +376,9 @@ impl GraphStyle {
             details.validate(name)?;
         }
         for (name, colour) in [
+            ("Venn names", &self.venn.label_colour),
+            ("Venn values", &self.venn.count_colour),
+            ("Venn outline", &self.venn.outline_colour),
             ("X-axis line", &self.axis_x_line_colour),
             ("Y-axis line", &self.axis_y_line_colour),
             ("X tick", &self.axis_x_tick_colour),
@@ -437,6 +484,11 @@ impl GraphStyle {
             details.append_wire(prefix, &mut fields);
         }
         for (key, value) in [
+            ("point.size", self.point_size_pt),
+            ("venn.label.size", self.venn.label_pt),
+            ("venn.count.size", self.venn.count_pt),
+            ("venn.outline", self.venn.outline_pt),
+            ("venn.opacity", self.venn.opacity),
             ("inset.left", self.axis_insets_mm.map(|v| v[0])),
             ("inset.bottom", self.axis_insets_mm.map(|v| v[1])),
             ("plot.subtitle.size", self.subtitle_pt),
@@ -472,6 +524,11 @@ impl GraphStyle {
             push_flag(&mut fields, key, value);
         }
         for (key, value) in [
+            ("venn.family", &self.venn.family),
+            ("venn.label.colour", &self.venn.label_colour),
+            ("venn.count.colour", &self.venn.count_colour),
+            ("venn.outline.colour", &self.venn.outline_colour),
+            ("venn.palette", &self.venn.fills),
             ("axis.line.x.colour", &self.axis_x_line_colour),
             ("axis.line.y.colour", &self.axis_y_line_colour),
             ("axis.ticks.x.colour", &self.axis_x_tick_colour),
@@ -500,6 +557,7 @@ impl GraphStyle {
                 }
             }
         }
+        push_enum(&mut fields, "venn.stats", self.venn.stats.as_deref());
         Ok(fields.join("|"))
     }
 }
@@ -507,6 +565,26 @@ impl GraphStyle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graph_layer_style_round_trip_and_input_validation() {
+        let style = GraphStyle {
+            venn: VennStyle { fills: Some("red, #112233".into()), stats: Some("cp".into()), ..Default::default() },
+            point_size_pt: Some(4.),
+            ..Default::default()
+        };
+        let saved = serde_json::to_value(&style).unwrap();
+        assert_eq!(serde_json::from_value::<GraphStyle>(saved).unwrap(), style);
+        let wire = style.wire().unwrap();
+        assert!(wire.contains("venn.palette=h") && wire.contains("venn.stats=cp") && wire.contains("point.size=4"));
+        for invalid in [
+            VennStyle { fills: Some("red,invalid!".into()), ..Default::default() },
+            VennStyle { stats: Some("cp|bad".into()), ..Default::default() },
+            VennStyle { opacity: Some(1.2), ..Default::default() },
+        ] {
+            assert!(GraphStyle { venn: invalid, ..Default::default() }.wire().is_err());
+        }
+    }
 
     #[test]
     fn wire_has_fixed_fields_and_rejects_invalid_numbers() {

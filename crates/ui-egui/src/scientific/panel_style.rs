@@ -38,7 +38,8 @@ pub(super) fn show(app: &mut VectorcraftApp, ui: &mut egui::Ui, available: bool)
     let mut apply_now = false;
     let enabled = available && !app.scientific.running;
     ui.add_enabled_ui(enabled, |ui| {
-        ui.menu_button("Style all", |ui| {
+        let button = ui.button("Style all");
+        egui::Popup::menu(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             ui.set_width(240.);
             ui.strong("Active artboard");
             let s = &mut app.scientific.panel_style;
@@ -148,11 +149,19 @@ pub(super) fn apply(app: &mut VectorcraftApp, p: &Value) -> Result<Value, String
             .ok_or("Missing panel label")?;
         labels.push(label.id.0);
         if s.fonts || s.align {
-            if !app.scientific.plots.iter().any(|plot| plot.variable == panel.r_variable && plot.plot_kind == "ggplot") {
+            let Some(plot) = app.scientific.plots.iter().find(|plot| plot.variable == panel.r_variable && plot.plot_kind == "ggplot") else {
                 return Err(format!("Connect {} to a ggplot first, or apply labels only", panel.r_variable));
-            }
+            };
             let mut style = panel.graph_style.clone();
             s.update(&mut style)?;
+            if plot.description == "ggvenn::ggvenn" {
+                style.axis_insets_mm = None;
+                if s.fonts {
+                    style.venn.family = Some(s.family.trim().into());
+                    style.venn.label_pt = Some(s.size + 1.);
+                    style.venn.count_pt = Some(s.size);
+                }
+            }
             if style.axis_insets_mm.is_some_and(|[x, y]| x >= panel.width_mm || y >= panel.height_mm) {
                 return Err(format!("Offsets exceed the size of panel {}", panel.label));
             }
