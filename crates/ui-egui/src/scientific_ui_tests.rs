@@ -357,6 +357,22 @@ fn r_workspace_tabs_console_focus_and_canvas_commands() {
 }
 
 #[test]
+fn panel_style_popup_stays_open_while_editing() {
+    let mut h = harness(BottomTab::LinkedPanels, 420.0, 1.0, 5, false);
+    h.get_by_label("Style all").click();
+    h.run_steps(4);
+    h.get_by_label("Bold").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Apply to artboard").is_some());
+    h.get_by_label("Plot fonts").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Panel labels").is_some());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert!(h.query_by_label("Apply to artboard").is_none());
+}
+
+#[test]
 fn r_workspace_linked_panel_actions_keep_drafts_and_artwork() {
     let mut harness = harness(BottomTab::LinkedPanels, 320.0, 1.0, 5, false);
     harness.state_mut().scientific.linked_panels.truncate(1);
@@ -1004,6 +1020,8 @@ fn graph_visibility_control_and_apply_queue_keep_font_size() {
 
 #[test]
 fn graph_numeric_edit_waits_for_enter_before_queuing_render() {
+    // ggplot linewidth is converted to grid line units (1/96 inch) before SVG output.
+    let line_width = |pt: f64| pt / ((72.27 / 25.4) * 72.0 / 96.0);
     let mut h = linked_workspace_harness(900.0, 720.0, 1.0);
     let panel = h.state().scientific.linked_panels[0].panel_id;
     let key = (h.state().scientific.linked_panels[0].document_uid, panel);
@@ -1024,7 +1042,7 @@ fn graph_numeric_edit_waits_for_enter_before_queuing_render() {
     h.key_press(egui::Key::Enter);
     h.run_steps(2);
     let request = h.state().scientific.graph_pending.get(&key).expect("Enter should queue render");
-    assert_eq!(request.style.axis_x_line_mm, Some(vectorcraft_doc::Unit::Millimeters.from_pt(1.7)));
+    assert_eq!(request.style.axis_x_line_mm, Some(line_width(1.7)));
     h.get_by_role_and_label(Role::TextInput, "X line width").click();
     h.run_steps(2);
     let input = h.get_by_role_and_label(Role::TextInput, "X line width");
@@ -1032,18 +1050,12 @@ fn graph_numeric_edit_waits_for_enter_before_queuing_render() {
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     input.type_text("2.1");
     h.run_steps(2);
-    assert_eq!(
-        h.state().scientific.graph_pending.get(&key).and_then(|request| request.style.axis_x_line_mm),
-        Some(vectorcraft_doc::Unit::Millimeters.from_pt(1.7))
-    );
+    assert_eq!(h.state().scientific.graph_pending.get(&key).and_then(|request| request.style.axis_x_line_mm), Some(line_width(1.7)));
     if let Some(focused) = h.ctx.memory(|memory| memory.focused()) {
         h.ctx.memory_mut(|memory| memory.surrender_focus(focused));
     }
     h.run_steps(2);
-    assert_eq!(
-        h.state().scientific.graph_pending.get(&key).and_then(|request| request.style.axis_x_line_mm),
-        Some(vectorcraft_doc::Unit::Millimeters.from_pt(2.1))
-    );
+    assert_eq!(h.state().scientific.graph_pending.get(&key).and_then(|request| request.style.axis_x_line_mm), Some(line_width(2.1)));
     h.query_all_by_label("Line").next().unwrap().click_accesskit();
     h.run_steps(2);
     assert!(!egui::Popup::is_any_open(&h.ctx), "clicking the active property closes its popover");
@@ -1051,7 +1063,7 @@ fn graph_numeric_edit_waits_for_enter_before_queuing_render() {
     h.run_steps(2);
     assert_eq!(
         h.state().scientific.graph_drafts.get(&key).and_then(|style| style.axis_x_line_mm),
-        Some(vectorcraft_doc::Unit::Millimeters.from_pt(2.1)),
+        Some(line_width(2.1)),
         "closing and reopening preserves the edited draft"
     );
     assert!(h.query_by_role_and_label(Role::TextInput, "X line width").is_some());

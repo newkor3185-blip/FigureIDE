@@ -21,6 +21,12 @@ pub(crate) fn generate(style: &GraphStyle, variable: &str) -> Result<GeneratedCo
 
     let mut theme = BTreeMap::<String, String>::new();
     let mut unsupported = Vec::new();
+    if !style.venn.is_default() {
+        unsupported.push("ggvenn layer settings".to_owned());
+    }
+    if style.point_size_pt.is_some() {
+        unsupported.push("Point size".to_owned());
+    }
 
     text_element(&mut theme, "plot.title", "Title visibility", style.plot_title_pt, style.plot_title_visible, &style.title_details, &mut unsupported);
     text_element(

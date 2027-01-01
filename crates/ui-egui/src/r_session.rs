@@ -35,6 +35,10 @@ plot_kind <- function(object) {
   if (inherits(object, "pheatmap") && is.list(object) && inherits(object[["gtable"]], "gtable")) return("pheatmap")
   ""
 }
+fixed_point_layer <- function(layer, plot) {
+  inherits(layer$geom, "GeomPoint") && is.null(layer$mapping$size) &&
+    (!isTRUE(layer$inherit.aes) || is.null(plot$mapping$size) || !is.null(layer$aes_params$size))
+}
 describe_object <- function(name, object, classes, dimensions) {
   class_name <- if (length(classes)) classes[[1L]] else typeof(object)
   tabular <- is.data.frame(object) || is.matrix(object) ||
@@ -56,7 +60,8 @@ describe_object <- function(name, object, classes, dimensions) {
   } else if (category == "Data") {
     description <- sprintf("%s%s (%s elements%s)", if (element_count > 5000) "Large " else "", class_name, format(element_count, scientific = FALSE), size_suffix)
   } else if (plot_kind(object) == "ggplot") {
-    description <- "ggplot2::ggplot"
+    has_geom <- function(type) any(vapply(object$layers, function(layer) inherits(layer$geom, type), logical(1L)))
+    description <- if (has_geom("GeomVenn")) "ggvenn::ggvenn" else if (any(vapply(object$layers, fixed_point_layer, logical(1L), plot = object))) "ggplot2::geom_point" else "ggplot2::ggplot"
   } else if (plot_kind(object) == "pheatmap") {
     description <- "pheatmap::pheatmap"
   } else if (is.atomic(object) && is.null(dimensions)) {
@@ -218,6 +223,8 @@ repeat {
       text_prefixes <- c("plot.title", "plot.subtitle", "plot.caption", "axis.title.x", "axis.title.y", "axis.text.x", "axis.text.y", "legend.title", "legend.text", "strip.text")
       allowed_graph_extra <- c(
         as.vector(outer(text_prefixes, c("family", "face", "colour", "angle", "hjust", "vjust"), paste, sep = ".")),
+        "point.size", "venn.family", "venn.label.size", "venn.count.size", "venn.outline", "venn.opacity", "venn.stats",
+        "venn.label.colour", "venn.count.colour", "venn.outline.colour", "venn.palette",
         "inset.left", "inset.bottom", "plot.subtitle.size", "plot.caption.size", "strip.text.size",
         "plot.subtitle.visible", "plot.caption.visible", "strip.text.visible",
         "axis.line.x.colour", "axis.line.y.colour",
@@ -289,13 +296,90 @@ repeat {
         on.exit(if (!is.null(grDevices::dev.list()) && device_id %in% grDevices::dev.list()) try(grDevices::dev.off(which = device_id), silent = TRUE), add = TRUE)
         if (kind == "ggplot") {
           # Render a temporary derivative; keep the named object and its explicit theme intact.
+          plain_theme <- small_figure && !length(plot_object$theme) && identical(ggplot2::theme_get(), ggplot2::theme_gray())
           if (small_figure) {
             base_size <- tryCatch(plot_object$theme$text$size, error = function(condition) NULL)
             if (is.null(base_size) || (is.numeric(base_size) && length(base_size) == 1L && isTRUE(all.equal(as.numeric(base_size), 11)))) {
               plot_object <- plot_object + ggplot2::theme(text = ggplot2::element_text(size = 8))
             }
           }
+          # ggplot2 sizes use mm, while the grid device draws a line unit as 1/96 inch.
+          pt_per_line <- ggplot2::.pt * 72 / 96
+          point_pt <- extra_number("point.size", 0.1, 100)
+          has_venn <- FALSE
+          for (i in seq_along(plot_object$layers)) {
+            layer <- plot_object$layers[[i]]
+            if (fixed_point_layer(layer, plot_object)) {
+              if (!is.null(point_pt)) {
+                layer$aes_params$size <- point_pt / ggplot2::.pt
+              } else if (small_figure && is.null(layer$aes_params$size)) {
+                layer$aes_params$size <- 4 / ggplot2::.pt
+              }
+            }
+            if (!inherits(layer$geom, "GeomVenn")) next
+            has_venn <- TRUE
+            # ggvenn captures its constructor arguments in draw_panel rather than geom_params.
+            # Reconstruct that layer on the private copy, never modify a closure environment.
+            editing <- any(startsWith(as.character(names(graph_extra)), "venn."))
+            if (!editing && !small_figure) next
+            env <- environment(environment(layer$geom$draw_panel)$f)
+            if (is.null(env) || !exists("set_name_size", env, inherits = FALSE) ||
+                !exists("text_size", env, inherits = FALSE) || !requireNamespace("ggvenn", quietly = TRUE)) {
+              if (editing) stop("Cannot read this ggvenn layer. Update ggvenn and recreate the plot.")
+              next
+            }
+            args <- mget(intersect(names(formals(ggvenn::geom_venn)), ls(env)), env, inherits = FALSE)
+            override <- function(key, original) if (is.null(key)) original else key
+            venn_size <- function(key, original, usual, compact) {
+              value <- extra_number(key, 0.1, 100)
+              if (!is.null(value)) return(value / ggplot2::.pt)
+              if (small_figure && isTRUE(all.equal(original, usual))) return(compact / ggplot2::.pt)
+              original
+            }
+            args$set_name_size <- venn_size("venn.label.size", args$set_name_size, 6, 8)
+            args$text_size <- venn_size("venn.count.size", args$text_size, 4, 7)
+            args$set_name_color <- override(extra_colour("venn.label.colour"), args$set_name_color)
+            args$text_color <- override(extra_colour("venn.count.colour"), args$text_color)
+            args$stroke_color <- override(extra_colour("venn.outline.colour"), args$stroke_color)
+            args$fill_alpha <- override(extra_number("venn.opacity", 0, 1), args$fill_alpha)
+            width <- extra_number("venn.outline", 0, 20)
+            if (!is.null(width)) args$stroke_size <- width / pt_per_line
+            palette <- extra_string("venn.palette")
+            if (!is.null(palette)) {
+              colours <- trimws(strsplit(palette, ",", fixed = TRUE)[[1L]])
+              if (!length(colours) || length(colours) > 8L) stop("Invalid Venn palette")
+              grDevices::col2rgb(colours)
+              args$fill_color <- rep_len(colours, 8L)
+            }
+            stats <- extra_value("venn.stats")
+            if (!is.null(stats)) {
+              if (!(stats %in% c("cp","c","p"))) stop("Invalid Venn statistics")
+              args$show_elements <- FALSE
+              args$show_counts <- stats != "p"
+              args$show_percentage <- stats != "c"
+              if ("show_stats" %in% names(args)) args$show_stats <- stats
+            }
+            plot_object$layers[[i]] <- do.call(ggvenn::geom_venn, args, quote = TRUE)
+          }
+          # Layer overrides stay dormant if a panel is relinked to another plot type.
           style <- list()
+          if (small_figure && !has_venn) {
+            # Resolve relative sizes first and leave hidden theme elements hidden.
+            resolved <- ggplot2::theme_get() + plot_object$theme
+            for (key in text_prefixes) {
+              size <- ggplot2::calc_element(key, resolved)$size
+              if (is.numeric(size) && length(size) == 1L && isTRUE(size < 6)) style[[key]] <- ggplot2::element_text(size = 6)
+            }
+            for (key in c("axis.line.x", "axis.line.y", "axis.ticks.x", "axis.ticks.y", "panel.border")) {
+              width <- ggplot2::calc_element(key, resolved)$linewidth
+              if (is.numeric(width) && length(width) == 1L && isTRUE(width > 0 && width * pt_per_line < 0.5)) {
+                style[[key]] <- if (key == "panel.border") ggplot2::element_rect(linewidth = 0.5 / pt_per_line) else ggplot2::element_line(linewidth = 0.5 / pt_per_line)
+              }
+            }
+            if (plain_theme) style$axis.line <- ggplot2::element_line(linewidth = 0.5 / pt_per_line, colour = "grey20")
+            if (length(style)) plot_object <- plot_object + do.call(ggplot2::theme, style)
+            style <- list()
+          }
           line_element <- function(width = NULL, visible = NULL, colour = NULL) {
             if (identical(visible, FALSE)) return(ggplot2::element_blank())
             args <- Filter(Negate(is.null), list(linewidth = width, colour = colour))
@@ -414,12 +498,31 @@ repeat {
           }
           panel_spacing <- extra_number("panel.spacing")
           if (!is.null(panel_spacing)) style$panel.spacing <- grid::unit(panel_spacing, "mm")
+          # Axis text overrides from Style all would re-enable coordinates on a Venn diagram.
+          if (has_venn && length(style)) style <- style[!startsWith(names(style), "axis.")]
           unsupported <- setdiff(names(style), names(formals(ggplot2::theme)))
           if (length(unsupported) > 0L) stop(sprintf("Installed ggplot2 does not support Graph setting(s): %s", paste(unsupported, collapse = ", ")))
           if (length(style) > 0L) plot_object <- plot_object + do.call(ggplot2::theme, style)
           left <- extra_number("inset.left", 0, 200)
           bottom <- extra_number("inset.bottom", 0, 200)
-          if (is.null(left) && is.null(bottom)) {
+          family <- extra_string("venn.family")
+          if (has_venn && !is.null(family)) {
+            # ggvenn draws its own grid labels independently of the ggplot theme.
+            g <- ggplot2::ggplotGrob(plot_object)
+            for (i in which(grepl("^panel($|-)", g$layout$name))) {
+              children <- g$grobs[[i]]$children
+              for (j in which(names(children) == "geom_venn")) {
+                labels <- children[[j]]$children
+                for (k in seq_along(labels)) {
+                  if (inherits(labels[[k]], "text")) labels[[k]]$gp$fontfamily <- family
+                }
+                children[[j]]$children <- labels
+              }
+              g$grobs[[i]]$children <- children
+            }
+            grid::grid.newpage()
+            grid::grid.draw(g)
+          } else if (has_venn || (is.null(left) && is.null(bottom))) {
             base::print(plot_object)
           } else {
             # Align the data region, keeping plot titles anchored at the original margin.
@@ -2149,6 +2252,75 @@ mod tests {
         assert!(!regular_sizes.is_empty() && regular_sizes.len() == compact_sizes.len());
         assert!(compact_sizes.iter().sum::<f64>() < regular_sizes.iter().sum::<f64>(), "regular={regular_sizes:?} compact={compact_sizes:?}");
         assert!(session.stop().is_ok());
+    }
+
+    #[test]
+    fn graph_publication_size_floors_and_fixed_points() {
+        let mut s = RSession::default();
+        let Ok(check) = s.execute("cat(requireNamespace('ggplot2', quietly=TRUE) && requireNamespace('svglite', quietly=TRUE))") else { return };
+        if check.output.trim() != "TRUE" {
+            return;
+        }
+        let setup=s.execute("p <- ggplot2::ggplot(mtcars,ggplot2::aes(wt,mpg))+ggplot2::geom_point()+ggplot2::theme_classic(base_size=5)+ggplot2::theme(axis.line=ggplot2::element_line(colour='red', linewidth=0.05)); before <- serialize(p,NULL)").unwrap();
+        assert!(setup.error.is_none(), "{:?}", setup.error);
+        assert!(setup.objects.iter().any(|o| o.variable == "p" && o.description == "ggplot2::geom_point"));
+        for (w, h) in [(70., 50.), (42., 38.)] {
+            let svg = s.render_plot_svg_with_style("p", w, h, true).unwrap().0;
+            let fonts: Vec<f64> = svg.split("font-size: ").skip(1).filter_map(|v| v.split_once("px")?.0.parse().ok()).collect();
+            assert!(!fonts.is_empty() && fonts.iter().all(|v| *v >= 6.), "{fonts:?}");
+            assert_eq!(svg.matches("stroke-width: 0.50; stroke: #FF0000").count(), 2);
+            let custom = GraphStyle { point_size_pt: Some(7.), axis_x_line_mm: Some(1.7 / ((72.27 / 25.4) * 72. / 96.)), ..Default::default() };
+            let bigger = s.render_plot_svg_with_graph_style("p", w, h, true, &custom).unwrap().0;
+            let circle = |x: &str| x.lines().find(|line| line.contains("<circle")).unwrap().to_string();
+            assert_ne!(circle(&svg), circle(&bigger));
+            assert!(bigger.contains("stroke-width: 1.70; stroke: #FF0000"));
+        }
+        assert_eq!(s.execute("cat(identical(before,serialize(p,NULL)))").unwrap().output.trim(), "TRUE");
+        let setup=s.execute("plain <- ggplot2::ggplot(mtcars,ggplot2::aes(wt,mpg))+ggplot2::geom_point(); mapped <- ggplot2::ggplot(mtcars,ggplot2::aes(wt,mpg,size=cyl))+ggplot2::geom_point()").unwrap();
+        assert!(setup.error.is_none());
+        assert!(setup.objects.iter().any(|o| o.variable == "mapped" && o.description == "ggplot2::ggplot"));
+        let plain = s.render_plot_svg_with_style("plain", 70., 50., true).unwrap().0;
+        assert_eq!(plain.matches("stroke-width: 0.50; stroke: #333333").count(), 2);
+        let mapped = s.render_plot_svg_with_style("mapped", 70., 50., true).unwrap().0;
+        let style = GraphStyle { point_size_pt: Some(12.), ..Default::default() };
+        assert_eq!(mapped, s.render_plot_svg_with_graph_style("mapped", 70., 50., true, &style).unwrap().0);
+    }
+
+    #[test]
+    fn graph_ggvenn_layer_styles_are_independent_of_source() {
+        let mut s = RSession::default();
+        let Ok(check) = s.execute("cat(requireNamespace('ggvenn',quietly=TRUE) && requireNamespace('svglite',quietly=TRUE))") else { return };
+        if check.output.trim() != "TRUE" {
+            return;
+        }
+        let setup = s.execute("v <- ggvenn::ggvenn(list(A=1:4,B=3:6)); before <- serialize(v,NULL)").unwrap();
+        assert!(setup.error.is_none(), "{:?}", setup.error);
+        assert!(setup.objects.iter().any(|o| o.variable == "v" && o.description == "ggvenn::ggvenn"));
+        let base = s.render_plot_svg_with_style("v", 70., 50., true).unwrap().0;
+        assert!(base.contains("font-size: 7.00px") && base.contains("font-size: 8.00px"));
+        let style: GraphStyle = serde_json::from_value(serde_json::json!({"tick_x_pt":7,"tick_y_pt":7,"axis_insets_mm":[15,10],"venn":{
+            "family":"sans","label_pt":10,"count_pt":6,"outline_pt":0.5,"opacity":0.4,"fills":"#336699, #CC1122",
+            "label_colour":"#663311","count_colour":"#116633","outline_colour":"#331166","stats":"c"
+        }}))
+        .unwrap();
+        let svg = s.render_plot_svg_with_graph_style("v", 70., 50., true, &style).unwrap().0;
+        for text in [
+            "font-size: 10.00px",
+            "font-size: 6.00px",
+            "stroke-width: 0.50",
+            "#336699",
+            "#CC1122",
+            "#663311",
+            "#116633",
+            "#331166",
+            "fill-opacity: 0.40",
+        ] {
+            assert!(svg.contains(text), "{text}");
+        }
+        assert_eq!(svg.matches("<text ").count(), 5, "two set names and three counts, without axis ticks");
+        assert!(!svg.contains("%</text>") && !svg.contains("%)</text>"));
+        assert_eq!(s.execute("cat(identical(before,serialize(v,NULL)))").unwrap().output.trim(), "TRUE");
+        assert_eq!(base, s.render_plot_svg_with_style("v", 70., 50., true).unwrap().0);
     }
 
     #[test]

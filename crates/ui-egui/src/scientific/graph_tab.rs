@@ -30,12 +30,12 @@ fn point_value_control(ui: &mut egui::Ui, id: &str, label: &str, value: &mut Opt
 }
 
 fn millimeter_value_control(ui: &mut egui::Ui, id: &str, label: &str, value: &mut Option<f64>, min_mm: f64, presets_pt: &[f64]) -> bool {
-    let mut value_pt = value.map(|mm| Unit::Millimeters.to_pt(mm));
+    // Preserve stored ggplot linewidth values. grid draws each line unit at 1/96 inch.
+    const PT_PER_WIDTH: f64 = (72.27 / 25.4) * 72.0 / 96.0;
+    let mut value_pt = value.map(|width| width * PT_PER_WIDTH);
     let before = *value;
-    // Graph styles retain millimetres for compatibility with existing projects and R theme units;
-    // the shared Stroke control edits and displays point values.
-    if point_value_control(ui, id, label, &mut value_pt, Unit::Millimeters.to_pt(min_mm), presets_pt) {
-        *value = value_pt.map(|pt| Unit::Millimeters.from_pt(pt));
+    if point_value_control(ui, id, label, &mut value_pt, min_mm * PT_PER_WIDTH, presets_pt) {
+        *value = value_pt.map(|pt| pt / PT_PER_WIDTH);
     }
     *value != before
 }
@@ -225,7 +225,8 @@ pub(crate) fn show(app: &mut crate::VectorcraftApp, ui: &mut egui::Ui, tall: f32
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     let width = ((ui.available_width() - 16.0) / 5.0).floor().max(50.0);
-                    for (label, target) in [("Size", "Transform"), ("Title", "Title"), ("Axes", "X axis"), ("Legend", "Legend"), ("Grid", "Plot")] {
+                    let axes = if plot.description == "ggvenn::ggvenn" { ("Venn", "Venn diagram") } else { ("Axes", "X axis") };
+                    for (label, target) in [("Size", "Transform"), ("Title", "Title"), axes, ("Legend", "Legend"), ("Grid", "Plot")] {
                         if ui
                             .add_sized([width, 25.0], egui::Button::new(label))
                             .accessible_name(format!("Jump to {target}"))
@@ -430,14 +431,15 @@ fn axis_component(ui: &mut egui::Ui, title: &str, id: &str, style: &mut GraphSty
     section(ui, title, id, jump, |ui| {
         if x_axis {
             ui.horizontal_wrapped(|ui| {
-                property_popover(ui, "x-axis-line", "Line", |ui| {
+                committed |= property_popover(ui, "x-axis-line", "Line", |ui| {
                     let mut changed = string_row(ui, "Axis line colour", &mut style.axis_x_line_colour, "#222222");
                     changed |= visibility_row(ui, "Tick marks", &mut style.axis_x_ticks_visible);
                     changed |= string_row(ui, "Tick colour", &mut style.axis_x_tick_colour, "#222222");
                     changed |= number_row(ui, "Tick width", &mut style.axis_x_tick_width_mm, 0.4, " mm", 0.01..=20.0);
                     changed |= number_row(ui, "Tick length", &mut style.axis_x_tick_length_mm, 1.5, " mm", 0.0..=100.0);
                     changed
-                });
+                })
+                .unwrap_or(false);
                 committed |= millimeter_value_control(ui, "x-axis-line-width", "X line width", &mut style.axis_x_line_mm, 0.0, LINE_WIDTH_PRESETS_PT);
                 committed |= basic_visibility(ui, "X-axis line visibility", &mut style.axis_x_visible);
             });
@@ -471,14 +473,15 @@ fn axis_component(ui: &mut egui::Ui, title: &str, id: &str, style: &mut GraphSty
             );
         } else {
             ui.horizontal_wrapped(|ui| {
-                property_popover(ui, "y-axis-line", "Line", |ui| {
+                committed |= property_popover(ui, "y-axis-line", "Line", |ui| {
                     let mut changed = string_row(ui, "Axis line colour", &mut style.axis_y_line_colour, "#222222");
                     changed |= visibility_row(ui, "Tick marks", &mut style.axis_y_ticks_visible);
                     changed |= string_row(ui, "Tick colour", &mut style.axis_y_tick_colour, "#222222");
                     changed |= number_row(ui, "Tick width", &mut style.axis_y_tick_width_mm, 0.4, " mm", 0.01..=20.0);
                     changed |= number_row(ui, "Tick length", &mut style.axis_y_tick_length_mm, 1.5, " mm", 0.0..=100.0);
                     changed
-                });
+                })
+                .unwrap_or(false);
                 committed |= millimeter_value_control(ui, "y-axis-line-width", "Y line width", &mut style.axis_y_line_mm, 0.0, LINE_WIDTH_PRESETS_PT);
                 committed |= basic_visibility(ui, "Y-axis line visibility", &mut style.axis_y_visible);
             });
@@ -520,7 +523,10 @@ fn show_selected_graph_settings(app: &mut crate::VectorcraftApp, ui: &mut egui::
         ui.label("Select an R-linked plot on the artboard to edit its graph settings.");
         return;
     };
-    let is_ggplot = app.scientific.plots.iter().any(|plot| plot.variable == panel.r_variable && plot.plot_kind == "ggplot");
+    let plot = app.scientific.plots.iter().find(|plot| plot.variable == panel.r_variable);
+    let is_ggplot = plot.is_some_and(|p| p.plot_kind == "ggplot");
+    let venn = plot.is_some_and(|p| p.description == "ggvenn::ggvenn");
+    let points = plot.is_some_and(|p| p.description == "ggplot2::geom_point");
     let draft_key = (panel.document_uid, panel.panel_id);
     let mut draft = app.scientific.graph_drafts.entry(draft_key).or_insert_with(|| panel.graph_style.clone()).clone();
     if app.scientific.running {
@@ -537,6 +543,40 @@ fn show_selected_graph_settings(app: &mut crate::VectorcraftApp, ui: &mut egui::
         crate::widgets::divider(ui);
         let mut committed = false;
         if is_ggplot {
+            if venn {
+                section(ui, "Venn diagram", "venn", jump, |ui| {
+                    let v = &mut draft.venn;
+                    committed |= string_row(ui, "Diagram font", &mut v.family, "Arial");
+                    committed |= number_row(ui, "Set names", &mut v.label_pt, 8., " pt", 0.1..=100.);
+                    committed |= string_row(ui, "Name colour", &mut v.label_colour, "#222222");
+                    committed |= number_row(ui, "Values", &mut v.count_pt, 7., " pt", 0.1..=100.);
+                    committed |= string_row(ui, "Value colour", &mut v.count_colour, "#222222");
+                    let before = v.stats.clone();
+                    let choices = [(None, "R default"), (Some("c"), "Counts"), (Some("p"), "Percentages"), (Some("cp"), "Both")];
+                    ui.horizontal(|ui| {
+                        ui.label("Show");
+                        let selected = choices.iter().find(|(key, _)| *key == v.stats.as_deref()).map_or("R default", |(_, s)| *s);
+                        egui::ComboBox::from_id_salt("venn-stats").selected_text(selected).show_ui(ui, |ui| {
+                            for (key, name) in choices {
+                                ui.selectable_value(&mut v.stats, key.map(str::to_owned), name);
+                            }
+                        });
+                    });
+                    committed |= before != v.stats;
+                    committed |= number_row(ui, "Outline", &mut v.outline_pt, 0.5, " pt", 0.0..=20.);
+                    committed |= string_row(ui, "Line colour", &mut v.outline_colour, "#222222");
+                    committed |= number_row(ui, "Fill opacity", &mut v.opacity, 0.5, "", 0.0..=1.);
+                    committed |= string_row(ui, "Set fills", &mut v.fills, "#4197CE,#EE826A,#57B694,#B695DA");
+                    ui.small("Comma-separated R colours in set order. Short palettes repeat.");
+                });
+                crate::widgets::divider(ui);
+            } else if points {
+                section(ui, "Points", "points", jump, |ui| {
+                    committed |= number_row(ui, "Point size", &mut draft.point_size_pt, 4., " pt", 0.1..=100.);
+                    ui.small("Applies to fixed-size points. Data-mapped sizes stay linked.");
+                });
+                crate::widgets::divider(ui);
+            }
             section(ui, "Title", "title", jump, |ui| {
                 committed |= basic_text_row(
                     ui,
@@ -611,10 +651,12 @@ fn show_selected_graph_settings(app: &mut crate::VectorcraftApp, ui: &mut egui::
                 );
             });
             crate::widgets::divider(ui);
-            committed |= axis_component(ui, "X axis", "x-axis", &mut draft, true, jump);
-            crate::widgets::divider(ui);
-            committed |= axis_component(ui, "Y axis", "y-axis", &mut draft, false, jump);
-            crate::widgets::divider(ui);
+            if !venn {
+                committed |= axis_component(ui, "X axis", "x-axis", &mut draft, true, jump);
+                crate::widgets::divider(ui);
+                committed |= axis_component(ui, "Y axis", "y-axis", &mut draft, false, jump);
+                crate::widgets::divider(ui);
+            }
             section(ui, "Legend", "legend", jump, |ui| {
                 let before = draft.legend_position;
                 ui.horizontal(|ui| {
@@ -732,7 +774,7 @@ fn show_selected_graph_settings(app: &mut crate::VectorcraftApp, ui: &mut egui::
                     );
                     committed |= basic_grid_visibility(ui, "Minor grid visibility", &mut draft.minor_grid_x_visible, &mut draft.minor_grid_y_visible);
                 });
-                property_popover(ui, "plot-options", "Plot options", |ui| {
+                committed |= property_popover(ui, "plot-options", "Plot options", |ui| {
                     let mut changed = string_row(ui, "Panel fill", &mut draft.panel_background, "#ffffff");
                     changed |= string_row(ui, "Plot fill", &mut draft.plot_background, "#ffffff");
                     changed |= visibility_row(ui, "Panel border", &mut draft.panel_border_visible);
@@ -742,7 +784,8 @@ fn show_selected_graph_settings(app: &mut crate::VectorcraftApp, ui: &mut egui::
                     changed |= margins_row(ui, "Plot margins", &mut draft.plot_margin_mm);
                     changed |= number_row(ui, "Panel spacing", &mut draft.panel_spacing_mm, 2.0, " mm", 0.0..=100.0);
                     changed
-                });
+                })
+                .unwrap_or(false);
             });
         }
         app.scientific.graph_drafts.insert(draft_key, draft.clone());

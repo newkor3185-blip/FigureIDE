@@ -294,7 +294,7 @@ mod tests {
             release_workflow.lines().any(|line| line.trim() == "workflow_dispatch:"),
             "Coordinated release workflow must support manual dispatch"
         );
-        assert!(release_workflow.contains("default: '0.3.2'"), "Manual release defaults to the prepared stable version");
+        assert!(release_workflow.contains("default: '0.3.3'"), "Manual release defaults to the prepared stable version");
         assert!(release_workflow.contains("      draft_release:\n") && release_workflow.contains("        default: false"));
 
         let windows_job = workflow_job(&release_workflow, "windows");
@@ -319,7 +319,7 @@ mod tests {
 
         let prepare_job = workflow_job(&release_workflow, "prepare");
         assert!(prepare_job.contains("tag_name=\"figureide-v$REQUESTED_VERSION\""), "Only the FigureIDE version tag is a release tag");
-        assert!(prepare_job.contains("REQUESTED_VERSION: ${{ inputs.version || '0.3.2' }}"), "The default input and dispatch fallback must agree");
+        assert!(prepare_job.contains("REQUESTED_VERSION: ${{ inputs.version || '0.3.3' }}"), "The default input and dispatch fallback must agree");
         assert!(prepare_job.contains("echo \"source_sha=$source_sha\""), "The release workflow must pin the approved source commit");
         assert!(prepare_job.contains("GITHUB_REF_TYPE\" != tag") && prepare_job.contains("GITHUB_REF_NAME\" != \"$tag_name\""));
         assert!(prepare_job.contains("DRAFT_RELEASE\" == true"), "Draft publication must be explicitly requested");
