@@ -11,6 +11,7 @@
 </p>
 
 <p align="center">
+  <a href="https://newkor3185-blip.github.io/FigureIDE-homepage/">Website</a> &nbsp; · &nbsp;
   <a href="#downloads"><strong>Download v0.3.2</strong></a> &nbsp; · &nbsp;
   <a href="#try-the-demo">Try the demo</a> &nbsp; · &nbsp;
   <a href="#install">Install</a> &nbsp; · &nbsp;
@@ -18,10 +19,11 @@
   <a href="https://github.com/newkor3185-blip/FigureIDE/issues">Issues</a>
 </p>
 
-[![FigureIDE demo showing four ggplots added to an artboard, aligned in a grid and refreshed after an R edit](docs/images/figureide/four-plots.gif)](docs/images/figureide/four-plots.mp4?raw=1)
+[![FigureIDE demo showing four ggplots added to an artboard, aligned in a grid and refreshed after an R edit](docs/images/figureide/four-plots.gif)](https://newkor3185-blip.github.io/FigureIDE-homepage/#workflow)
 
 <p align="center">
-  <a href="docs/images/figureide/four-plots.mp4?raw=1"><strong>Watch the full demo</strong></a> &nbsp; 33 s · MP4 &nbsp; / &nbsp;
+  <a href="https://newkor3185-blip.github.io/FigureIDE-homepage/#workflow"><strong>Watch the full demo</strong></a> &nbsp; 33 s &nbsp; / &nbsp;
+  <a href="docs/images/figureide/four-plots.mp4?raw=1">Download MP4</a> &nbsp; / &nbsp;
   <a href="examples/pulse/Pulse.R">Get Pulse.R</a> &nbsp; / &nbsp;
   <a href="https://youtu.be/ay1fmnCTgsg">YouTube walkthrough</a>
 </p>
