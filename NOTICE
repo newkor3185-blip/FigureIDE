@@ -1,6 +1,10 @@
 FigureIDE is a modified derivative of VectorCraft, an open-source project created by the ArtCraft
 Team and VectorCraft contributors. This product keeps the original copyright and license notices.
 
+The Pulse example, workspace screenshot and four-plots video and preview are original
+FigureIDE contributions distributed under MIT OR Apache-2.0. They use synthetic data.
+See ASSETS.md for the media paths and existing FigureIDE icon attribution.
+
 VectorCraft
 Copyright (c) 2026 ArtCraft Team and the VectorCraft contributors.
 Licensed under the MIT License or the Apache License, Version 2.0, at your option
