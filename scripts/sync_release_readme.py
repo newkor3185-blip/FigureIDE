@@ -43,6 +43,11 @@ def render(text, version):
     replacements = {
         f"<strong>Download {old}</strong>": f"<strong>Download {version}</strong>",
     }
+    checksum_url = assets(old)["SHA256SUMS"]
+    label = f"Verify {old} checksums"
+    if f"[Verify checksums]({checksum_url})" in text:
+        label = "Verify checksums"
+    replacements[f"[{label}]({checksum_url})"] = f"[Verify {version} checksums]({checksum_url})"
     previous_notes = f"{BASE}/tag/figureide-{old}"
     local_notes = f"docs/releases/figureide-{old}.md"
     if f"[What's new in {old}]({local_notes})" in text:
@@ -53,7 +58,7 @@ def render(text, version):
     for before, after in zip(assets(old).values(), assets(version).values(), strict=True):
         replacements[f"({before})"] = f"({after})"
     for before, after in replacements.items():
-        count = 2 if before.endswith("/SHA256SUMS)") else 1
+        count = 2 if before == f"({checksum_url})" else 1
         if text.count(before) != count:
             raise ValueError(f"Unexpected README structure near {before}")
         text = text.replace(before, after)
