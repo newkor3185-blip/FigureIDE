@@ -39,7 +39,7 @@ Choose your platform. FigureIDE runs as a desktop app. You can edit vector artwo
 | macOS · Intel | [App ZIP](https://github.com/newkor3185-blip/FigureIDE/releases/download/figureide-v0.3.3/FigureIDE-v0.3.3-macOS-Intel.zip) | Move to Applications · not notarized |
 | Linux x86_64 | [Portable tar.gz](https://github.com/newkor3185-blip/FigureIDE/releases/download/figureide-v0.3.3/FigureIDE-v0.3.3-Linux-x86_64.tar.gz) | Extract and run `./FigureIDE` · experimental |
 
-[All releases](https://github.com/newkor3185-blip/FigureIDE/releases) · [What's new in v0.3.3](https://github.com/newkor3185-blip/FigureIDE/releases/tag/figureide-v0.3.3) · [Verify checksums](https://github.com/newkor3185-blip/FigureIDE/releases/download/figureide-v0.3.3/SHA256SUMS)
+[All releases](https://github.com/newkor3185-blip/FigureIDE/releases) · [What's new in v0.3.3](https://github.com/newkor3185-blip/FigureIDE/releases/tag/figureide-v0.3.3) · [Verify v0.3.3 checksums](https://github.com/newkor3185-blip/FigureIDE/releases/download/figureide-v0.3.3/SHA256SUMS)
 
 > **Updating from Windows v0.3.0 or earlier?** Save your work and R objects, close FigureIDE and extract the new ZIP into a fresh writable folder. Older updaters may reject valid ZIP paths. Check your projects in the new version before removing the old folder.
 
